@@ -41,6 +41,7 @@ def tostatusbadgeclass(landing_job: LandingJob) -> str:
         "in_progress": "Badge Badge--warning",
         # An uplift job waiting on Hackbot is still in progress, not failed.
         "waiting": "Badge Badge--warning",
+        "deferred": "Badge Badge--warning",
         "landed": "Badge Badge--positive",
         "failed": "Badge Badge--negative",
     }
