@@ -9,6 +9,7 @@ from django.contrib.auth.models import Permission, User
 from django.core.cache import cache
 
 from lando.api.legacy.api import transplants as legacy_api_transplants
+from lando.api.legacy.bmo import unverifiable_secure_bug_message
 from lando.api.legacy.transplants import (
     RevisionWarning,
     StackAssessment,
@@ -21,6 +22,7 @@ from lando.api.legacy.transplants import (
     blocker_prevent_symlinks,
     blocker_revision_data_classification,
     blocker_security_bug_status_flags,
+    blocker_security_bug_unverifiable,
     blocker_try_task_config,
     blocker_uplift_approval,
     blocker_user_scm_level,
@@ -73,7 +75,12 @@ def test_dryrun_no_warnings_or_blockers(
         },
     )
 
-    expected_json = {"confirmation_token": None, "warnings": [], "blocker": None}
+    expected_json = {
+        "confirmation_token": None,
+        "warnings": [],
+        "blocker": None,
+        "tick_tock": False,
+    }
     assert result == expected_json
 
 
@@ -638,6 +645,43 @@ def test_blocker_security_flags_non_firefox_repo_ignored(security_flags_state):
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize(
+    "secure, repo_name, bmo_down, bugs, expect_block",
+    [
+        pytest.param(True, "firefox", True, None, True, id="bmo-down"),
+        pytest.param(True, "firefox", False, [], True, id="bug-absent"),
+        pytest.param(
+            True, "firefox", False, [{"id": 123, "keywords": []}], False, id="checked"
+        ),
+        pytest.param(False, "firefox", True, None, False, id="not-secure"),
+        pytest.param(True, "mozilla-central", True, None, False, id="no-prefix"),
+    ],
+)
+def test_blocker_security_bug_unverifiable(
+    secure_project,
+    security_flags_state,
+    secure,
+    repo_name,
+    bmo_down,
+    bugs,
+    expect_block,
+):
+    revision, stack_state = security_flags_state(
+        repo_name=repo_name,
+        bmo_down=bmo_down,
+        bugs=bugs,
+        secure_project=secure_project if secure else None,
+    )
+
+    blocker = blocker_security_bug_unverifiable(revision, {}, stack_state)
+
+    if expect_block:
+        assert blocker == unverifiable_secure_bug_message(123)
+    else:
+        assert blocker is None
+
+
+@pytest.mark.django_db
 def test_blocker_security_flags_no_bug_id_ignored(security_flags_state):
     revision, stack_state = security_flags_state(bug_id=None)
 
@@ -899,6 +943,60 @@ def test_integrated_transplant_simple_stack_saves_data_in_db(
     assert job.status == JobStatus.SUBMITTED
     assert job.landed_phabricator_revisions == {1: 1, 2: 2, 3: 3}
     assert job.priority == 0, "Incorrect job priority"
+
+
+@pytest.mark.parametrize(
+    "repo_name, secure, expected_status",
+    [
+        pytest.param("firefox", True, JobStatus.CREATED, id="secure-prefixed"),
+        pytest.param("firefox", False, JobStatus.SUBMITTED, id="not-secure"),
+        pytest.param("mozilla-central", True, JobStatus.SUBMITTED, id="no-prefix"),
+    ],
+)
+@pytest.mark.django_db(transaction=True)
+@mock.patch("lando.api.legacy.transplants.fetch_bugs_for_stack")
+def test_integrated_transplant_tick_tock_bug_held_for_secure_revisions(
+    mock_fetch_bugs_for_stack,
+    repo_name,
+    secure,
+    expected_status,
+    secure_project,
+    app,
+    user,
+    phabdouble,
+    release_management_project,
+    needs_data_classification_project,
+    register_codefreeze_uri,
+    mocked_repo_config,
+):
+    mock_fetch_bugs_for_stack.return_value = {
+        123: {"id": 123, "keywords": ["tick-tock"]}
+    }
+    phabrepo = phabdouble.repo(name=repo_name)
+    reviewer = phabdouble.user(username="reviewer")
+
+    d1 = phabdouble.diff()
+    r1 = phabdouble.revision(
+        diff=d1,
+        repo=phabrepo,
+        bug_id=123,
+        projects=[secure_project] if secure else [],
+    )
+    phabdouble.reviewer(r1, reviewer)
+    landing_path = [{"revision_id": "D{}".format(r1["id"]), "diff_id": d1["id"]}]
+    phab = phabdouble.get_phabricator_client()
+
+    dryrun = legacy_api_transplants.dryrun(phab, user, {"landing_path": landing_path})
+    result, status_code = legacy_api_transplants.post(
+        phab,
+        user,
+        {
+            "landing_path": landing_path,
+            "confirmation_token": dryrun["confirmation_token"],
+        },
+    )
+    assert status_code == 202
+    assert LandingJob.objects.get(pk=result["id"]).status == expected_status
 
 
 @pytest.mark.django_db(transaction=True)

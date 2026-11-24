@@ -19,6 +19,7 @@ from lando.api.legacy.bmo import (
     missing_status_flags_message,
     security_keyword,
     unset_status_flags,
+    unverifiable_secure_bug_message,
     unverified_status_flags_message,
 )
 from lando.api.legacy.projects import (
@@ -1122,6 +1123,33 @@ def blocker_security_bug_status_flags(
     return missing_status_flags_message(bug_id, keyword, missing_flags)
 
 
+def blocker_security_bug_unverifiable(
+    revision: dict, diff: dict, stack_state: StackAssessmentState
+) -> str | None:
+    """Block secure revisions whose bug can't be checked in Bugzilla.
+
+    The tick-tock hold depends on the bug's keywords, so landing is blocked rather
+    than offered when BMO was unavailable or the bug was absent from the response.
+    Scoped to repos with a `status_flag_prefix` configured.
+    """
+    if not status_flag_prefix_for_revision(revision, stack_state):
+        return None
+
+    if stack_state.secure_project_phid is None or not revision_is_secure(
+        revision, stack_state.secure_project_phid
+    ):
+        return None
+
+    bug_id = get_bugzilla_bug(revision)
+    if bug_id is None:
+        return None
+
+    if stack_state.bugs_by_id is not None and bug_id in stack_state.bugs_by_id:
+        return None
+
+    return unverifiable_secure_bug_message(bug_id)
+
+
 STACK_BLOCKER_CHECKS = [
     # This check needs to be first.
     blocker_stack_landing_path_valid,
@@ -1148,6 +1176,7 @@ REVISION_BLOCKER_CHECKS = [
     blocker_prevent_nsprnss_files,
     blocker_prevent_dot_github,
     blocker_security_bug_status_flags,
+    blocker_security_bug_unverifiable,
     # This check needs to be last.
     blocker_open_ancestor,
 ]
