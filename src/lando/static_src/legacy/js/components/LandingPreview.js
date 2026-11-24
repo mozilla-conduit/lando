@@ -10,6 +10,7 @@ $.fn.landingPreview = function () {
         );
         let $blocker = $landingPreview.find(".StackPage-landingPreview-blocker");
         let $landButton = $landingPreview.find(".StackPage-landingPreview-land");
+        let $hold = $landingPreview.find(".StackPage-landingPreview-hold");
         let $revisions = $landingPreview.find(".StackPage-landingPreview-revision");
         let $expandAllButton = $landingPreview.find(
             ".StackPage-landingPreview-expandAll",
@@ -49,15 +50,16 @@ $.fn.landingPreview = function () {
                 $landButton.text("Acknowledge warnings to land");
             } else {
                 $landButton.attr({ disabled: false });
+                let action = $hold.is(":checked") ? "Queue landing to " : "Land to ";
                 if ($landButton.data("target-scm-type") === "git") {
                     $landButton.text(
-                        "Land to " +
+                        action +
                             $landButton.data("target-repo") +
                             "@" +
                             $landButton.data("target-branch"),
                     );
                 } else {
-                    $landButton.text("Land to " + $landButton.data("target-repo"));
+                    $landButton.text(action + $landButton.data("target-repo"));
                 }
             }
         };
@@ -277,6 +279,9 @@ $.fn.landingPreview = function () {
             $landingPreview.css("display", "none");
         });
         $warnings.on("change", () => {
+            calculateLandButtonState();
+        });
+        $hold.on("change", () => {
             calculateLandButtonState();
         });
     });
