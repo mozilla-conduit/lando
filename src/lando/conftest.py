@@ -2081,10 +2081,7 @@ def mock_github_pull_request() -> Callable:
         pull_request.head_sha = head_sha
         pull_request.base_sha = base_sha
         pull_request.author = author
-        pull_request.commit_message = title + body
-        pull_request.author_name = author[0]
-        pull_request.author_email = author[1]
-        pull_request.commit_id = "a" * 40
+        pull_request.commit_message = f"{title}\n\n{body}"
         return pull_request
 
     return _mock_github_pull_request
