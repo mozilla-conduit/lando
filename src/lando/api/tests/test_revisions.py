@@ -604,9 +604,10 @@ def test_ensure_revision_from_github_fills_patch_of_unlanded_landing_revision(
 ):
     """A reused `Revision` from an unfinished pull request landing gets a `patch`.
 
-    The landing endpoint only stores the raw `patches` on a revision, and fills `patch` in when
-    the landing worker lands it. An uplift worker applies `patch`, so reusing such
-    a `Revision` unchanged will fail with "Failed to parse headers from patch". In such a case,`ensure_revision_from_github` should seed from github.
+    The landing endpoint only stores the raw `patches` on a revision, and fills `patch`
+    in when the landing worker lands it. An uplift worker applies `patch`, so reusing
+    such a `Revision` unchanged will fail with "Failed to parse headers from patch". In
+    such a case,`ensure_revision_from_github` should seed from github.
     """
     mock_pr = mock_github_pull_request(number=1, title="title")
     diff_property = set_mock_pull_request_diff(mock_pr, github_pr_diff)
