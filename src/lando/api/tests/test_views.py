@@ -1106,3 +1106,258 @@ def test__views__landing_job_pull_request_view__checks__prs(
 
     other = "blockers" if check_type == "warning" else "warnings"
     assert len(checks[other]) == 0, f"No {other} were expected for {check_type} test"
+
+
+class TestLandingBatchAPIView:
+    @pytest.mark.parametrize(
+        "input_data,expected_error",
+        [
+            ({"check": 0}, "This field is required."),
+            ({"stacks": []}, "This field is required."),
+            ({"stacks": 1}, "Stacks must be a list."),
+            ({"stacks": [1, "a", 3]}, "Stacks must be a list of lists."),
+            ({"stacks": [[]]}, "Stack must have at least one revision."),
+            (
+                {"stacks": [[1, 2], [4, 5, 6]]},
+                "Stacks must consist of lists of strings.",
+            ),
+            (
+                {"stacks": [["1", "2"], ["4", "5", "6"]]},
+                "Revisions must be of the form D<integer>.",
+            ),
+        ],
+    )
+    @pytest.mark.django_db()
+    def test__LandingBatchAPIView__post__validatiopn(
+        self, input_data, expected_error, client
+    ):
+        """Test all validation pathways of input data."""
+        response = client.post(
+            "/api/batch",
+            input_data,
+            content_type="application/json",
+        )
+        assert response.status_code == 400
+        assert response.json()["stacks"] == [expected_error]
+
+    @pytest.mark.parametrize("check", (1, 0))
+    @pytest.mark.django_db()
+    def test__LandingBatchAPIView__post__happy_path(self, check, client):
+        """Create two jobs, then submit them as a batch."""
+        job_1 = LandingJob.objects.create()
+        job_2 = LandingJob.objects.create()
+
+        add_revisions_to_job(
+            [
+                Revision.objects.create(revision_id=1),
+                Revision.objects.create(revision_id=2),
+            ],
+            job_1,
+        )
+
+        add_revisions_to_job(
+            [
+                Revision.objects.create(revision_id=4),
+                Revision.objects.create(revision_id=5),
+                Revision.objects.create(revision_id=6),
+            ],
+            job_2,
+        )
+
+        input_data = {"stacks": [["D1", "D2"], ["D4", "D5", "D6"]], "check": check}
+
+        response = client.post(
+            "/api/batch",
+            input_data,
+            content_type="application/json",
+        )
+
+        if check == 1:
+            assert response.status_code == 200
+            assert response.json() == {"result": "Would submit 2 jobs."}
+        else:
+            assert response.status_code == 200
+
+            batch_id = response.json()["batch_id"]
+            assert batch_id == 1
+
+            job_1.refresh_from_db()
+            job_2.refresh_from_db()
+
+            assert job_1.status == JobStatus.SUBMITTED
+            assert job_2.status == JobStatus.SUBMITTED
+            assert job_1.priority == 1000
+            assert job_2.priority == 1001
+
+    @pytest.mark.parametrize("check", (1, 0))
+    @pytest.mark.django_db()
+    def test__LandingBatchAPIView__post__missing_landing_job(self, check, client):
+        """Create one job, then try to submit two jobs as a batch."""
+        job_1 = LandingJob.objects.create()
+
+        add_revisions_to_job(
+            [
+                Revision.objects.create(revision_id=1),
+                Revision.objects.create(revision_id=2),
+            ],
+            job_1,
+        )
+
+        input_data = {"stacks": [["D1", "D2"], ["D4", "D5", "D6"]], "check": check}
+
+        response = client.post(
+            "/api/batch",
+            input_data,
+            content_type="application/json",
+        )
+
+        assert response.status_code == 400
+        assert response.json() == {
+            "__all__": [
+                "Landing job for stack ['D4', 'D5', 'D6'] does not exist or has incorrect status."
+            ]
+        }
+
+    @pytest.mark.parametrize("check", (1, 0))
+    @pytest.mark.django_db()
+    def test__LandingBatchAPIView__post__missing_revision(self, check, client):
+        """Try to submit a job with a revision mismatch."""
+        job_1 = LandingJob.objects.create()
+
+        add_revisions_to_job(
+            [
+                Revision.objects.create(revision_id=1),
+            ],
+            job_1,
+        )
+
+        input_data = {"stacks": [["D1", "D2"]], "check": check}
+
+        response = client.post(
+            "/api/batch",
+            input_data,
+            content_type="application/json",
+        )
+
+        assert response.status_code == 400
+        assert response.json() == {
+            "__all__": [
+                "Provided stack does not match job. Expected: ['D1', 'D2'] but got ['D1']."
+            ]
+        }
+
+    @pytest.mark.parametrize("check", (1, 0))
+    @pytest.mark.django_db()
+    def test__LandingBatchAPIView__post__multiple_jobs(self, check, client):
+        """Try to submit an ambiguous job."""
+        job_1 = LandingJob.objects.create()
+        job_2 = LandingJob.objects.create()
+
+        revision = Revision.objects.create(revision_id=1)
+
+        add_revisions_to_job(
+            [revision],
+            job_1,
+        )
+
+        add_revisions_to_job(
+            [revision],
+            job_2,
+        )
+
+        input_data = {"stacks": [["D1", "D2"]], "check": check}
+
+        response = client.post(
+            "/api/batch",
+            input_data,
+            content_type="application/json",
+        )
+
+        assert response.status_code == 400
+        assert response.json() == {"__all__": ["Multiple jobs found for ['D1', 'D2']"]}
+
+    @pytest.mark.parametrize("check", (1, 0))
+    @pytest.mark.django_db()
+    def test__LandingBatchAPIView__post__job_has_wrong_status(self, check, client):
+        """Try to submit a job that is not in the correct status."""
+        job_1 = LandingJob.objects.create(status=JobStatus.SUBMITTED)
+
+        revision = Revision.objects.create(revision_id=1)
+
+        add_revisions_to_job(
+            [revision],
+            job_1,
+        )
+
+        input_data = {"stacks": [["D1", "D2"]], "check": check}
+
+        response = client.post(
+            "/api/batch",
+            input_data,
+            content_type="application/json",
+        )
+
+        assert response.status_code == 400
+        assert response.json() == {
+            "__all__": [
+                "Landing job for stack ['D1', 'D2'] does not exist or has incorrect status."
+            ]
+        }
+
+    @pytest.mark.django_db()
+    def test__LandingBatchAPIView__get(self, client):
+        """Fetch batch data via the API after submitting some batch jobs."""
+        job_1 = LandingJob.objects.create()
+        job_2 = LandingJob.objects.create()
+
+        add_revisions_to_job(
+            [
+                Revision.objects.create(revision_id=1),
+                Revision.objects.create(revision_id=2),
+            ],
+            job_1,
+        )
+
+        add_revisions_to_job(
+            [
+                Revision.objects.create(revision_id=4),
+                Revision.objects.create(revision_id=5),
+                Revision.objects.create(revision_id=6),
+            ],
+            job_2,
+        )
+
+        input_data = {"stacks": [["D1", "D2"], ["D4", "D5", "D6"]], "check": 0}
+
+        response = client.post(
+            "/api/batch",
+            input_data,
+            content_type="application/json",
+        )
+
+        batch_id = response.json()["batch_id"]
+
+        response = client.get(
+            f"/api/batch/{batch_id}",
+        )
+
+        assert response.status_code == 200
+        assert response.json() == {
+            "batch_id": batch_id,
+            "landing_jobs": [
+                {"id": job_1.id, "status": "SUBMITTED", "revision_ids": ["D1", "D2"]},
+                {
+                    "id": job_2.id,
+                    "status": "SUBMITTED",
+                    "revision_ids": ["D4", "D5", "D6"],
+                },
+            ],
+        }
+
+    @pytest.mark.django_db()
+    def test__LandingBatchAPIView__get_404(self, client):
+        """Fetch a non-existed batch ID."""
+        response = client.get(
+            "/api/batch/1234",
+        )
+        assert response.status_code == 404
