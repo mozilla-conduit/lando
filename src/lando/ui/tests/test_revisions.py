@@ -120,7 +120,6 @@ def test_RevisionView_get_for_entire_stack(
 @pytest.mark.django_db(transaction=True)
 def test_RevisionView_get_from_middle_revision(
     mock_template_response: mock.Mock,
-    benchmark: Callable,
     mock_phabricator_user_request: mock.Mock,
     phabdouble: PhabricatorDouble,
     repo_mc: Callable,
