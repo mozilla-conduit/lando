@@ -279,3 +279,12 @@ def test_revision_landings_view_returns_jobs_by_revision(
             {"landing_job_id": second_job.id, "status": JobStatus.SUBMITTED.value}
         ],
     }, "The response should map each revision ID to its landing job and status."
+
+def test_revision_landings_view_requires_revision_id(client, phabdouble):
+    """The view rejects a request that has no `revision_id` parameter."""
+    response = client.get("/api/revision_landings/")
+
+    assert response.status_code == 400, "A missing `revision_id` should return `400`."
+    assert 	"This field is required." in response.json()["errors"]["revision_id"][0], (
+        "The error should be reported under the `revision_id` field."
+    )
