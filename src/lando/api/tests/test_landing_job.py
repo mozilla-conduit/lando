@@ -280,11 +280,29 @@ def test_revision_landings_view_returns_jobs_by_revision(
         ],
     }, "The response should map each revision ID to its landing job and status."
 
+
+@pytest.mark.django_db(transaction=True)
 def test_revision_landings_view_requires_revision_id(client, phabdouble):
     """The view rejects a request that has no `revision_id` parameter."""
     response = client.get("/api/revision_landings/")
 
     assert response.status_code == 400, "A missing `revision_id` should return `400`."
-    assert 	"This field is required." in response.json()["errors"]["revision_id"][0], (
-        "The error should be reported under the `revision_id` field."
+    assert "This field is required." in response.json()["errors"]["revision_id"][0]
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    "revision_ids",
+    [["123"], ["D"], ["D0"], ["Dabc"], ["D12x"], [""], ["D1", "abc"]],
+)
+def test_revision_landings_view_rejects_malformed_revision_ids(
+    client, phabdouble, revision_ids
+):
+    """The view rejects any revision ID that is not of the form `D<integer>`."""
+    response = client.get("/api/revision_landings/", data={"revision_id": revision_ids})
+
+    assert response.status_code == 400, "Malformed revision IDs should return `400`."
+    assert (
+        "Revision IDs must be of the form `D<integer>`"
+        in response.json()["errors"]["revision_id"][0]
     )
