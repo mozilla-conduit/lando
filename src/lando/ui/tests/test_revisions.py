@@ -150,7 +150,7 @@ def test_RevisionView_get_from_middle_revision(
 
     mock_template_response.assert_called()
 
-    jobs = mock_template_response.call_args[1].get("context").get("landing_jobs")
+    jobs = mock_template_response.call_args.kwargs["context"]["landing_jobs"]
 
     assert len(jobs) == 1
     assert jobs[0].id == t.id
