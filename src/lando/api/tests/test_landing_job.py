@@ -268,7 +268,7 @@ def test_revision_landings_view_returns_jobs_by_revision(
 
     response = client.get(
         "/api/revision_landings/",
-        data={"revision_id": ["D1", "D2"]},
+        data={"revision_id": [f"D{first_revision['id']}", f"D{second_revision['id']}"]},
     )
     assert response.status_code == 200, "The view should respond with `200`."
     assert response.json() == {
