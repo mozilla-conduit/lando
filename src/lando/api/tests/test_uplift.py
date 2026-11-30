@@ -2214,7 +2214,7 @@ def test_uplift_worker_records_how_hackbot_resolved_the_conflict(
         "The success email should list the revisions needing approval."
     )
     details = request["details"]
-    assert details.startswith("Lando hit a merge conflict"), (
+    assert details.startswith("Lando encountered a merge conflict"), (
         "The request's details should lead with what happened to this revision."
     )
     assert "when uplifting D1 to `firefox-beta`" in details, (
@@ -2716,7 +2716,7 @@ def test_format_resolution_details_points_at_the_comparison():
     )
 
     assert details.startswith(
-        "Lando hit a merge conflict in `test.txt` when uplifting D1234 to "
+        "Lando encountered a merge conflict in `test.txt` when uplifting D1234 to "
         "`firefox-beta`, and Hackbot resolved it."
     ), "The details should name the conflicted files, the revision and the train."
     assert "The diff comparison shows how Hackbot changed" in details, (
@@ -2742,7 +2742,7 @@ def test_format_resolution_details_without_a_comparison():
     details = format_resolution_details(1234, "firefox-beta", "", has_comparison=False)
 
     assert details.startswith(
-        "Lando hit a merge conflict when uplifting D1234 to `firefox-beta`"
+        "Lando encountered a merge conflict when uplifting D1234 to `firefox-beta`"
     ), "Without a resolution diff, the details can't name the conflicted files."
     assert "there is no diff comparison" in details, (
         "The details should say why there's no comparison to review."

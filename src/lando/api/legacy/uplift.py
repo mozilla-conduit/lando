@@ -140,8 +140,8 @@ def format_resolution_details(
     )
     location = f" in {conflicted_paths}" if conflicted_paths else ""
     lines = [
-        f"Lando encountered a merge conflict{location} when uplifting D{revision_id} to "
-        f"`{train}`, and Hackbot resolved it.",
+        f"Lando encountered a merge conflict{location} when uplifting "
+        f"D{revision_id} to `{train}`, and Hackbot resolved it.",
         "",
     ]
     if has_comparison:
