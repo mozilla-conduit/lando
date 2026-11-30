@@ -143,9 +143,7 @@ def test_RevisionView_get_from_middle_revision(
         status=JobStatus.FAILED,
     )
 
-    view = RevisionView()
-
-    benchmark(view.get, mock_phabricator_user_request, revision_id=r2["id"])
+    RevisionView().get(mock_phabricator_user_request, revision_id=r2["id"])
 
     mock_template_response.assert_called()
 
