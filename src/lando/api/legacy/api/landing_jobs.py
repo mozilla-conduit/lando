@@ -8,7 +8,7 @@ from django.utils.decorators import method_decorator
 from django.views import View
 
 from lando.api.legacy import api as legacy_api
-from lando.api.legacy.validation import REVISION_ID_RE
+from lando.api.legacy.validation import RevisionIDsField
 from lando.api.views import APIView
 from lando.main.auth import require_authenticated_user, require_phabricator_api_key
 from lando.main.models import JobAction, JobStatus, LandingJob
@@ -135,20 +135,7 @@ class RevisionLandingsView(APIView):
         """Return the landing jobs for each requested revision."""
 
         class Form(forms.Form):
-            revision_id = forms.Field(widget=forms.MultipleHiddenInput)
-
-            def clean_revision_id(self) -> list[str]:
-                revision_ids = self.cleaned_data["revision_id"]
-                invalid_revision_ids = [
-                    revision_id
-                    for revision_id in revision_ids
-                    if not REVISION_ID_RE.match(revision_id)
-                ]
-                if invalid_revision_ids:
-                    raise forms.ValidationError(
-                        f"Revision IDs must be of the form `D<integer>`: {invalid_revision_ids}."
-                    )
-                return revision_ids
+            revision_id = RevisionIDsField()
 
         form = Form(request.GET)
         if not form.is_valid():
