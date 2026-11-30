@@ -8,6 +8,8 @@ from django.utils.decorators import method_decorator
 from django.views import View
 
 from lando.api.legacy import api as legacy_api
+from lando.api.legacy.validation import REVISION_ID_RE
+from lando.api.views import APIView
 from lando.main.auth import require_authenticated_user, require_phabricator_api_key
 from lando.main.models import JobAction, JobStatus, LandingJob
 from lando.main.support import LegacyAPIException
@@ -123,7 +125,7 @@ class LandingJobApiView(View):
                 return JsonResponse(data, status=400)
 
 
-class RevisionLandingsView(View):
+class RevisionLandingsView(APIView):
     @method_decorator(require_phabricator_api_key(optional=True, provide_client=True))
     def get(
         self,
@@ -131,22 +133,34 @@ class RevisionLandingsView(View):
         request: WSGIRequest,
     ) -> JsonResponse:
         """Return the landing jobs for each requested revision."""
-        revision_ids = request.GET.get("revision_ids", "").split(",")
+
+        class Form(forms.Form):
+            revision_id = forms.Field(widget=forms.MultipleHiddenInput)
+
+            def clean_revision_id(self) -> list[str]:
+                revision_ids = self.cleaned_data["revision_id"]
+                invalid_revision_ids = [
+                    revision_id
+                    for revision_id in revision_ids
+                    if not REVISION_ID_RE.match(revision_id)
+                ]
+                if invalid_revision_ids:
+                    raise forms.ValidationError(
+                        f"Revision IDs must be of the form `D<integer>`: {invalid_revision_ids}."
+                    )
+                return revision_ids
+
+        form = Form(request.GET)
+        if not form.is_valid():
+            logger.debug(f"Rejecting invalid revision IDs: {form.errors}.")
+            return JsonResponse({"errors": dict(form.errors)}, status=400)
+
+        revision_ids = form.cleaned_data["revision_id"]
 
         landing_jobs_by_revision_id = {}
         for revision_id in revision_ids:
-            if not revision_id.isdigit():
-                logger.debug(f"Rejecting non-integer revision ID {revision_id!r}.")
-                return JsonResponse(
-                    {
-                        "detail": "Revision IDs must be integers.",
-                        "revision_id": revision_id,
-                    },
-                    status=400,
-                )
-
             try:
-                landing_jobs = legacy_api.transplants.get_list(phab, f"D{revision_id}")
+                landing_jobs = legacy_api.transplants.get_list(phab, revision_id)
             except LegacyAPIException as exc:
                 logger.debug(f"Fetching jobs for revision {revision_id} failed.")
                 return JsonResponse(
@@ -158,6 +172,4 @@ class RevisionLandingsView(View):
                 for landing_job in landing_jobs
             ]
 
-        return JsonResponse(
-            {"landing_jobs_by_revision_id": landing_jobs_by_revision_id}, status=200
-        )
+        return JsonResponse(landing_jobs_by_revision_id, status=200)

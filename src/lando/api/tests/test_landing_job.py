@@ -268,17 +268,14 @@ def test_revision_landings_view_returns_jobs_by_revision(
 
     response = client.get(
         "/api/revision_landings/",
-        {"revision_ids": f"{first_revision['id']},{second_revision['id']}"},
+        data={"revision_id": ["D1", "D2"]},
     )
-
     assert response.status_code == 200, "The view should respond with `200`."
     assert response.json() == {
-        "landing_jobs_by_revision_id": {
-            str(first_revision["id"]): [
-                {"landing_job_id": first_job.id, "status": JobStatus.LANDED.value}
-            ],
-            str(second_revision["id"]): [
-                {"landing_job_id": second_job.id, "status": JobStatus.SUBMITTED.value}
-            ],
-        }
+        f"D{first_revision['id']}": [
+            {"landing_job_id": first_job.id, "status": JobStatus.LANDED.value}
+        ],
+        f"D{second_revision['id']}": [
+            {"landing_job_id": second_job.id, "status": JobStatus.SUBMITTED.value}
+        ],
     }, "The response should map each revision ID to its landing job and status."
