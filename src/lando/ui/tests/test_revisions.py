@@ -43,7 +43,6 @@ def test_RevisionView_get_unauthorised_or_missing(
         status=JobStatus.SUBMITTED,
     )
 
-    mock_phabricator_user_request.user.is_authenticated = False
     mock_phabricator_user_request.user.profile.phabricator_api_key = None
 
     with pytest.raises(Http404):
