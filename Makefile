@@ -2,6 +2,7 @@ SHELL := /bin/bash
 DOCKER := $(shell which docker)
 DOCKER_COMPOSE := ${DOCKER} compose
 ARGS_TESTS ?=
+ARGS_BENCH ?=
 
 # Targets like `format`, `migrations`, `upgrade-requirements` and `build-js`
 # write into the bind-mounted working copy, so the container runs as the caller.
@@ -44,6 +45,12 @@ else
 	-@${DOCKER_COMPOSE} attach lando ||:
 endif
 
+.PHONY: bench
+# Benchmarks are automatically disabled if xdist is on.
+bench: ARGS_BENCH=--numprocesses 0 --benchmark-only
+bench: test-py
+bench: ## run benchmark tests
+
 .PHONY: build
 build: ## build the container images
 	${DOCKER_COMPOSE} build
@@ -70,7 +77,7 @@ build-js: ## build the Vue frontend bundle (output dir set by `build.outDir` in 
 .PHONY: test-py
 test-py: ##run the Python test suite
 	touch coverage.xml
-	${BASE_COMMAND} lando tests -- ${ARGS_TESTS}
+	${BASE_COMMAND} lando tests -- ${ARGS_TESTS} ${ARGS_BENCH}
 
 .PHONY: test-use-local
 test-use-local: ## run the testsuite using the local environment

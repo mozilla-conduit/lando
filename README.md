@@ -121,6 +121,27 @@ and restore the default with
 
     make test-use-local
 
+### Benchmarking
+
+There is a `bench` target that runs Python benchmark via `pytest-benchmark`.
+
+When run with
+
+    make bench
+
+only instrumented tests will be exercised. A test can be instrumented by
+relying on the `benchmark` fixture. it is a `Callable` that can be used to wrap
+the desired method to micro-benchmark, e.g., from
+
+    method_under_test(arg1, arg2)
+
+to
+
+    benchmark(method_under_test, arg1, arg2)
+
+The `ARGS_TESTS` argument is also honoured, though `pytest-xdist` is
+automatically disabled.
+
 ### Working on several branches at once
 
 Each checkout runs as its own compose project, named after its directory, so
