@@ -145,7 +145,7 @@ def test_RevisionView_get_from_middle_revision(
 
     RevisionView().get(mock_phabricator_user_request, revision_id=r2["id"])
 
-    mock_template_response.assert_called()
+    mock_template_response.assert_called_once()
 
     jobs = mock_template_response.call_args.kwargs["context"]["landing_jobs"]
 
