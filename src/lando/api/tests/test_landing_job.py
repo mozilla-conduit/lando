@@ -245,43 +245,33 @@ def test_landing_job_hides_unlanded_secure_revision_data(
         assert "revisions" not in response
 
 
-@pytest.mark.django_db(transaction=True)
+@pytest.mark.django_db
 def test_revision_landings_view_returns_jobs_by_revision(
-    client, phabdouble, make_landing_job, repo_mc
+    client, make_landing_job, repo_mc
 ):
     """Test happy path; the view lists each requested revision's landing jobs."""
     target_repo = repo_mc(SCMType.GIT)
-    first_diff = phabdouble.diff()
-    first_revision = phabdouble.revision(diff=first_diff, repo=phabdouble.repo())
     first_job = make_landing_job(
-        landing_path=[(first_revision["id"], first_diff["id"])],
-        target_repo=target_repo,
-        status=JobStatus.LANDED,
+        landing_path=[(1, 1)], target_repo=target_repo, status=JobStatus.LANDED
     )
-    second_diff = phabdouble.diff()
-    second_revision = phabdouble.revision(diff=second_diff, repo=phabdouble.repo())
     second_job = make_landing_job(
-        landing_path=[(second_revision["id"], second_diff["id"])],
-        target_repo=target_repo,
-        status=JobStatus.SUBMITTED,
+        landing_path=[(2, 2)], target_repo=target_repo, status=JobStatus.SUBMITTED
     )
 
     response = client.get(
-        "/api/revision_landings/",
-        data={"revision_id": [f"D{first_revision['id']}", f"D{second_revision['id']}"]},
+        "/api/revision_landings/", data={"revision_id": ["D1", "D2"]}
     )
+
     assert response.status_code == 200, "The view should respond with `200`."
     assert response.json() == {
-        f"D{first_revision['id']}": [
-            {"landing_job_id": first_job.id, "status": JobStatus.LANDED.value}
-        ],
-        f"D{second_revision['id']}": [
+        "D1": [{"landing_job_id": first_job.id, "status": JobStatus.LANDED.value}],
+        "D2": [
             {"landing_job_id": second_job.id, "status": JobStatus.SUBMITTED.value}
         ],
     }, "The response should map each revision ID to its landing job and status."
 
 
-@pytest.mark.django_db(transaction=True)
+@pytest.mark.django_db
 def test_revision_landings_view_returns_empty_list_without_jobs(client):
     """A revision with no landing jobs maps to an empty list."""
     response = client.get("/api/revision_landings/", data={"revision_id": ["D1"]})
@@ -292,23 +282,23 @@ def test_revision_landings_view_returns_empty_list_without_jobs(client):
     }, "A revision without landing jobs should map to an empty list."
 
 
-@pytest.mark.django_db(transaction=True)
-def test_revision_landings_view_requires_revision_id(client, phabdouble):
+@pytest.mark.django_db
+def test_revision_landings_view_requires_revision_id(client):
     """The view rejects a request that has no `revision_id` parameter."""
     response = client.get("/api/revision_landings/")
 
     assert response.status_code == 400, "A missing `revision_id` should return `400`."
-    assert "This field is required." in response.json()["errors"]["revision_id"][0]
+    assert (
+        "This field is required." in response.json()["errors"]["revision_id"][0]
+    )
 
 
-@pytest.mark.django_db(transaction=True)
+@pytest.mark.django_db
 @pytest.mark.parametrize(
     "revision_ids",
     [["123"], ["D"], ["D0"], ["Dabc"], ["D12x"], [""], ["D1", "abc"]],
 )
-def test_revision_landings_view_rejects_malformed_revision_ids(
-    client, phabdouble, revision_ids
-):
+def test_revision_landings_view_rejects_malformed_revision_ids(client, revision_ids):
     """The view rejects any revision ID that is not of the form `D<integer>`."""
     response = client.get("/api/revision_landings/", data={"revision_id": revision_ids})
 
