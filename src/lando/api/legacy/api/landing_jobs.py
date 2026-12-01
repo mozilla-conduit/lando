@@ -140,9 +140,12 @@ class RevisionLandingsView(APIView):
         for revision_id in revision_ids:
             logger.debug(f"Fetching landing jobs for revision {revision_id}.")
             landing_jobs = LandingJob.revisions_query([revision_id_to_int(revision_id)])
-            
+
             landing_jobs_by_revision_id[revision_id] = [
-                {"landing_job_id": landing_job.id, "status": landing_job.status}
+                {
+                    "landing_job_id": landing_job.id,
+                    "landing_job_status": landing_job.status,
+                }
                 for landing_job in landing_jobs
             ]
 

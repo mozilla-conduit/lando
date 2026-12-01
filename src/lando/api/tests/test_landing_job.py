@@ -258,15 +258,21 @@ def test_revision_landings_view_returns_jobs_by_revision(
         landing_path=[(2, 2)], target_repo=target_repo, status=JobStatus.SUBMITTED
     )
 
-    response = client.get(
-        "/api/revision_landings/", data={"revision_id": ["D1", "D2"]}
-    )
+    response = client.get("/api/revision_landings/", data={"revision_id": ["D1", "D2"]})
 
     assert response.status_code == 200, "The view should respond with `200`."
     assert response.json() == {
-        "D1": [{"landing_job_id": first_job.id, "status": JobStatus.LANDED.value}],
+        "D1": [
+            {
+                "landing_job_id": first_job.id,
+                "landing_job_status": JobStatus.LANDED.value,
+            }
+        ],
         "D2": [
-            {"landing_job_id": second_job.id, "status": JobStatus.SUBMITTED.value}
+            {
+                "landing_job_id": second_job.id,
+                "landing_job_status": JobStatus.SUBMITTED.value,
+            }
         ],
     }, "The response should map each revision ID to its landing job and status."
 
@@ -277,9 +283,9 @@ def test_revision_landings_view_returns_empty_list_without_jobs(client):
     response = client.get("/api/revision_landings/", data={"revision_id": ["D1"]})
 
     assert response.status_code == 200, "The view should respond with `200`."
-    assert response.json() == {
-        "D1": []
-    }, "A revision without landing jobs should map to an empty list."
+    assert response.json() == {"D1": []}, (
+        "A revision without landing jobs should map to an empty list."
+    )
 
 
 @pytest.mark.django_db
@@ -288,9 +294,7 @@ def test_revision_landings_view_requires_revision_id(client):
     response = client.get("/api/revision_landings/")
 
     assert response.status_code == 400, "A missing `revision_id` should return `400`."
-    assert (
-        "This field is required." in response.json()["errors"]["revision_id"][0]
-    )
+    assert "This field is required." in response.json()["errors"]["revision_id"][0]
 
 
 @pytest.mark.django_db
