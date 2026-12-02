@@ -84,7 +84,9 @@ By setting `PHABRICATOR_URL=https://phabricator.services.mozilla.com/`, and
 `PHABRICATOR_UNPRIVILEGED_API_KEY` to a Conduit API key for an account on that
 instance, Lando can interact and process revisions from production data. This
 is useful, for example, to render real stack pages, or investigate issues which
-only impact a specific subset of revisions.
+only impact a specific subset of revisions. As Phabricator keys are unscoped,
+make sure to use an actual unpriviledged user, to avoid spurious writes to
+production data.
 
 ## Testing
 
