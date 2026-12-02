@@ -52,6 +52,7 @@ code-quality = [
 ]
 testing = [
   "pytest",
+  "pytest-benchmark",
   "pytest-cov",
   "pytest-django",
   "pytest-xdist",
