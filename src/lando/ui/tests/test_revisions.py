@@ -138,8 +138,10 @@ def test_RevisionView_get_from_middle_revision(
     d2 = phabdouble.diff()
     r2 = phabdouble.revision(diff=d2, repo=phab_repo, depends_on=[r1])
 
-    d3 = phabdouble.diff()
-    r3 = phabdouble.revision(diff=d3, repo=phab_repo, depends_on=[r1])
+    authenticated_client: Client,
+    needs_data_classification_project: dict[str, Any],
+    mocked_repo_config: mock.Mock,
+    release_management_project,
 
     t = make_landing_job(
         landing_path=[(r1["id"], d1["id"]), (r2["id"], d2["id"]), (r3["id"], d3["id"])],
