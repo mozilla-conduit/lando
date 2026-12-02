@@ -1,8 +1,34 @@
 import re
 
+from django import forms
+
 from lando.main.support import LegacyAPIException
 
 REVISION_ID_RE = re.compile(r"^D(?P<id>[1-9][0-9]*)$")
+
+
+class RevisionIDsField(forms.Field):
+    """A multi-value form field of revision IDs of the form `D<integer>`.
+
+    Reads repeated query parameters, e.g. `?revision_id=D1&revision_id=D2`.
+    """
+
+    widget = forms.MultipleHiddenInput
+
+    def validate(self, value: list[str]):
+        """Raise `ValidationError` unless each revision ID matches `REVISION_ID_RE`."""
+        super().validate(value)
+
+        invalid_revision_ids = [
+            revision_id
+            for revision_id in value
+            if not REVISION_ID_RE.match(revision_id)
+        ]
+        if invalid_revision_ids:
+            raise forms.ValidationError(
+                "Revision IDs must be of the form `D<integer>`: "
+                f"{invalid_revision_ids}."
+            )
 
 
 def revision_id_to_int(revision_id: str) -> int:

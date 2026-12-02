@@ -7,6 +7,8 @@ from django.http import JsonResponse
 from django.utils.decorators import method_decorator
 from django.views import View
 
+from lando.api.legacy.validation import RevisionIDsField, revision_id_to_int
+from lando.api.views import APIView
 from lando.main.auth import require_authenticated_user
 from lando.main.models import JobAction, JobStatus, LandingJob
 from lando.utils.exceptions import NotFoundProblemException
@@ -118,3 +120,33 @@ class LandingJobApiView(View):
                     ]
                 }
                 return JsonResponse(data, status=400)
+
+
+class RevisionLandingsView(APIView):
+    def get(self, request: WSGIRequest) -> JsonResponse:
+        """Return the landing jobs for each requested revision."""
+
+        class Form(forms.Form):
+            revision_id = RevisionIDsField()
+
+        form = Form(request.GET)
+        if not form.is_valid():
+            logger.debug(f"Rejecting invalid revision IDs: {form.errors}.")
+            return JsonResponse({"errors": dict(form.errors)}, status=400)
+
+        revision_ids = form.cleaned_data["revision_id"]
+
+        landing_jobs_by_revision_id = {}
+        for revision_id in revision_ids:
+            logger.debug(f"Fetching landing jobs for revision {revision_id}.")
+            landing_jobs = LandingJob.revisions_query([revision_id_to_int(revision_id)])
+
+            landing_jobs_by_revision_id[revision_id] = [
+                {
+                    "landing_job_id": landing_job.id,
+                    "landing_job_status": landing_job.status,
+                }
+                for landing_job in landing_jobs
+            ]
+
+        return JsonResponse(landing_jobs_by_revision_id, status=200)
