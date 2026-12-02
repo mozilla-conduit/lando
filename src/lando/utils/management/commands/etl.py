@@ -80,7 +80,7 @@ class ModelTransformer:
     defer: tuple[str, ...] = ()
 
     def annotate(self, queryset: QuerySet) -> QuerySet:
-        """Add any annotations `transform` reads to the extracted queryset."""
+        """Override to add any annotations `transform` reads to the extracted queryset."""
         return queryset
 
     @property
