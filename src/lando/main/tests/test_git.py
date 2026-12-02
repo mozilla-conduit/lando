@@ -1559,6 +1559,17 @@ def test_GitSCM_rebase_onto_raises_on_conflict(
         "Captured conflict should include the changeset that last touched the path."
     )
 
+    conflict_diff = exc_info.value.conflict_diff
+    assert conflict_diff.startswith("diff --git a/test.txt b/test.txt"), (
+        "`conflict_diff` should be a plain unified diff, not a combined `diff --cc`."
+    )
+    assert "+<<<<<<<" in conflict_diff, (
+        "`conflict_diff` should add the conflict markers to the file."
+    )
+    assert "\n line1\n" in conflict_diff, (
+        "`conflict_diff` should carry the whole file, not just the conflict's context."
+    )
+
     git_dir = clone_path / ".git"
     assert not (git_dir / "rebase-merge").exists(), (
         "A conflicting rebase should be aborted, leaving no rebase state."
