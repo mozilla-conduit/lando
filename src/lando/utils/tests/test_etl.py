@@ -1,5 +1,6 @@
 import json
 import tempfile
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -15,6 +16,7 @@ from lando.main.models.commit_map import CommitMap
 from lando.main.models.landing_job import AutoformatChange, LandingJob
 from lando.main.models.revision import Revision, RevisionLandingJob
 from lando.main.models.uplift import (
+    HackbotResolution,
     RevisionUpliftJob,
     UpliftAssessment,
     UpliftJob,
@@ -30,6 +32,7 @@ from lando.utils.management.commands.etl import (
     BigQueryLoader,
     Command,
     CommitMapTransformer,
+    HackbotResolutionTransformer,
     JsonLinesLoader,
     LandingJobTransformer,
     LogTransformer,
@@ -258,6 +261,7 @@ def test_transform_uplift_submission():
         assessment=assessment,
         requested_revision_ids=[100, 101, 102],
         target_selection_method=UpliftTargetSelectionMethod.WIDGET_VERSION,
+        resolve_conflicts_with_ai=True,
     )
 
     transformer = UpliftSubmissionTransformer()
@@ -286,6 +290,9 @@ def test_transform_uplift_submission():
     )
     assert result["target_selection_method"] == "widget_version", (
         "`target_selection_method` should exist and match expected value."
+    )
+    assert result["resolve_conflicts_with_ai"] is True, (
+        "`resolve_conflicts_with_ai` should exist and match expected value."
     )
 
 
@@ -399,6 +406,166 @@ def test_transform_revision_uplift_job(make_repo):
     )
     assert result["updated_at"] is not None, (
         "`updated_at` should exist and not be `None`."
+    )
+
+
+@pytest.fixture
+def make_hackbot_resolution(make_repo):
+    """Return a factory creating a `HackbotResolution` on a new uplift job."""
+
+    def factory(**kwargs) -> HackbotResolution:
+        user = User.objects.create_user(username="testuser", email="test@example.com")
+        assessment = UpliftAssessment.objects.create(
+            user=user,
+            user_impact="medium",
+            risk_level_explanation="low risk",
+            string_changes="none",
+        )
+        submission = UpliftSubmission.objects.create(
+            requested_by=user,
+            assessment=assessment,
+            requested_revision_ids=[100],
+            resolve_conflicts_with_ai=True,
+        )
+        job = UpliftJob.objects.create(
+            status="WAITING",
+            requester_email="user@example.com",
+            target_repo=make_repo(1),
+            submission=submission,
+        )
+        conflict_revision = Revision.objects.create(revision_id=100, diff_id=1)
+        return HackbotResolution.objects.create(
+            job=job,
+            conflict_revision=conflict_revision,
+            base_commit="a" * 40,
+            conflict_diff="conflict diff",
+            run_id=uuid.UUID("12345678-1234-5678-1234-567812345678"),
+            **kwargs,
+        )
+
+    return factory
+
+
+def extract_hackbot_resolution(resolution: HackbotResolution) -> HackbotResolution:
+    """Re-fetch `resolution` the way the ETL extracts it."""
+    transformer = HackbotResolutionTransformer()
+    queryset = transformer.annotate(HackbotResolution.objects.all())
+    return queryset.defer(*transformer.defer).get(pk=resolution.pk)
+
+
+@pytest.mark.django_db
+def test_transform_hackbot_resolution(make_hackbot_resolution):
+    findings = {
+        "resolved": True,
+        "confidence": "high",
+        "summary": "Kept both changes.",
+        "unresolved": [],
+        "verification_failures": [],
+    }
+    resolution = make_hackbot_resolution(
+        findings=findings,
+        patch="From abc123 Mon Sep 17 00:00:00 2001",
+        resolution_diff="resolution diff",
+        uplift_revision_ids=[300, 301],
+    )
+
+    result = HackbotResolutionTransformer().transform(
+        extract_hackbot_resolution(resolution)
+    )
+
+    assert result["id"] == resolution.id, "`id` should exist and match expected value."
+    assert result["uplift_job_id"] == resolution.job_id, (
+        "`uplift_job_id` should be the renamed `job_id` FK."
+    )
+    assert "job_id" not in result, "`job_id` should be renamed to `uplift_job_id`."
+    assert result["conflict_revision_id"] == resolution.conflict_revision_id, (
+        "`conflict_revision_id` should exist and match expected value."
+    )
+    assert result["base_commit"] == "a" * 40, (
+        "`base_commit` should exist and match expected value."
+    )
+    assert result["run_id"] == "12345678-1234-5678-1234-567812345678", (
+        "`run_id` should be the run UUID as a string."
+    )
+    assert result["resolved"] is True, "`resolved` should come from `findings`."
+    assert result["confidence"] == "high", "`confidence` should come from `findings`."
+    assert result["unresolved_count"] == 0, (
+        "`unresolved_count` should count `findings.unresolved`."
+    )
+    assert result["verification_failure_count"] == 0, (
+        "`verification_failure_count` should count `findings.verification_failures`."
+    )
+    assert result["has_patch"] is True, (
+        "`has_patch` should be `True` when Hackbot's patch was downloaded."
+    )
+    assert result["uplift_revision_ids"] == [300, 301], (
+        "`uplift_revision_ids` should exist and match expected value."
+    )
+    assert result["created_at"] is not None, (
+        "`created_at` should exist and not be `None`."
+    )
+    assert result["updated_at"] is not None, (
+        "`updated_at` should exist and not be `None`."
+    )
+    for text_field in ("patch", "conflict_diff", "resolution_diff"):
+        assert text_field not in result, f"`{text_field}` should not be exported."
+
+
+@pytest.mark.django_db
+def test_transform_hackbot_resolution_unresolved(make_hackbot_resolution):
+    resolution = make_hackbot_resolution(
+        findings={
+            "resolved": False,
+            "confidence": "low",
+            "unresolved": ["dom/base/Document.cpp"],
+            "verification_failures": ["build failed"],
+        },
+    )
+
+    result = HackbotResolutionTransformer().transform(
+        extract_hackbot_resolution(resolution)
+    )
+
+    assert result["resolved"] is False, "`resolved` should come from `findings`."
+    assert result["unresolved_count"] == 1, (
+        "`unresolved_count` should count `findings.unresolved`."
+    )
+    assert result["verification_failure_count"] == 1, (
+        "`verification_failure_count` should count `findings.verification_failures`."
+    )
+    for free_text_field in (
+        "findings",
+        "summary",
+        "unresolved",
+        "verification_failures",
+    ):
+        assert free_text_field not in result, (
+            f"Hackbot's free text `{free_text_field}` should not be exported."
+        )
+    assert result["has_patch"] is False, (
+        "`has_patch` should be `False` when no patch was downloaded."
+    )
+
+
+@pytest.mark.django_db
+def test_transform_hackbot_resolution_still_running(make_hackbot_resolution):
+    resolution = make_hackbot_resolution()
+
+    result = HackbotResolutionTransformer().transform(
+        extract_hackbot_resolution(resolution)
+    )
+
+    assert result["unresolved_count"] == 0, (
+        "`unresolved_count` should be 0 while the run is going."
+    )
+    assert result["resolved"] is False, (
+        "`resolved` should be `False` while the run is going."
+    )
+    assert result["confidence"] is None, (
+        "`confidence` should be `None` while the run is going."
+    )
+    assert result["uplift_revision_ids"] == [], (
+        "`uplift_revision_ids` should be empty before revisions are created."
     )
 
 
@@ -950,6 +1117,31 @@ def test_etl_output_file_writes_json_lines(mock_bq_client):
     # Should not call BigQuery client methods.
     mock_bq_client.return_value.get_table.assert_not_called()
     mock_bq_client.return_value.insert_rows_json.assert_not_called()
+
+
+@pytest.mark.django_db
+@patch("lando.utils.management.commands.etl.bigquery.Client")
+def test_etl_output_file_writes_hackbot_resolutions(
+    mock_bq_client, make_hackbot_resolution
+):
+    resolution = make_hackbot_resolution(patch="From abc123 Mon Sep 17 00:00:00 2001")
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        output_path = Path(tmpdir) / "export.jsonl"
+        call_command("etl", "--output-file", str(output_path), "--full")
+
+        with output_path.open() as output_file:
+            lines = [json.loads(line) for line in output_file if line.strip()]
+
+    records = [
+        record for record in lines if record.get("_model") == "HackbotResolution"
+    ]
+    assert [record["id"] for record in records] == [resolution.id], (
+        "The ETL should export the `HackbotResolution`."
+    )
+    assert records[0]["has_patch"] is True, (
+        "The ETL should annotate `has_patch` on the extracted queryset."
+    )
 
 
 @pytest.mark.django_db

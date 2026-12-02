@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from django.core.management.base import BaseCommand, CommandError, CommandParser
-from django.db.models import Model, QuerySet
+from django.db.models import BooleanField, ExpressionWrapper, Model, Q, QuerySet
 from google.api_core.exceptions import NotFound
 from google.cloud import bigquery
 from google.cloud.bigquery import Table
@@ -24,6 +24,7 @@ from lando.main.models.landing_job import AutoformatChange, LandingJob
 from lando.main.models.repo import Repo
 from lando.main.models.revision import Revision, RevisionLandingJob
 from lando.main.models.uplift import (
+    HackbotResolution,
     RevisionUpliftJob,
     UpliftAssessment,
     UpliftJob,
@@ -77,6 +78,10 @@ class ModelTransformer:
 
     # Fields to defer (not load from the database) during extraction.
     defer: tuple[str, ...] = ()
+
+    def annotate(self, queryset: QuerySet) -> QuerySet:
+        """Add any annotations `transform` reads to the extracted queryset."""
+        return queryset
 
     @property
     def name(self) -> str:
@@ -178,6 +183,7 @@ class UpliftSubmissionTransformer(ModelTransformer):
         "requested_revision_ids",
         "assessment_id",
         "target_selection_method",
+        "resolve_conflicts_with_ai",
     )
     select_related = ("requested_by",)
 
@@ -231,6 +237,46 @@ class RevisionUpliftJobTransformer(ModelTransformer):
         "revision_id",
         "index",
     )
+
+
+class HackbotResolutionTransformer(ModelTransformer):
+    """Transformer for `HackbotResolution` model."""
+
+    model = HackbotResolution
+    table_id_env_var = "BQ_HACKBOT_RESOLUTIONS_TABLE_ID"
+    fields = (
+        "conflict_revision_id",
+        "base_commit",
+        "uplift_revision_ids",
+    )
+    defer = ("conflict_diff", "patch", "resolution_diff")
+
+    def annotate(self, queryset: QuerySet) -> QuerySet:
+        """Annotate whether each resolution has a patch, since `patch` is deferred."""
+        return queryset.annotate(
+            has_patch=ExpressionWrapper(~Q(patch=""), output_field=BooleanField())
+        )
+
+    def transform(self, instance: BaseModel) -> dict[str, Any]:
+        """Transform a `HackbotResolution` instance for loading.
+
+        Renames the Django FK field `job_id` to `uplift_job_id`, and exports only
+        the structured parts of Hackbot's `findings`. Its free text can describe
+        security patches before they are public, so it is never exported. Expects
+        the instance to come from a queryset passed through `annotate`.
+        """
+        data = super().transform(instance)
+        data["uplift_job_id"] = instance.job_id
+        data["run_id"] = str(instance.run_id)
+
+        result = instance.result
+        data["resolved"] = result.resolved
+        data["confidence"] = result.confidence
+        data["unresolved_count"] = len(result.unresolved)
+        data["verification_failure_count"] = len(result.verification_failures)
+
+        data["has_patch"] = instance.has_patch
+        return data
 
 
 class LandingJobTransformer(ModelTransformer):
@@ -418,6 +464,7 @@ TRANSFORMERS = [
     UpliftSubmissionTransformer(),
     UpliftJobTransformer(),
     RevisionUpliftJobTransformer(),
+    HackbotResolutionTransformer(),
     TreeTransformer(),
     LogTransformer(),
 ]
@@ -757,7 +804,7 @@ class Command(BaseCommand):
         for transformer in TRANSFORMERS:
             logger.info("Processing %s.", transformer.name)
 
-            queryset = extract(transformer.model, since_timestamp)
+            queryset = transformer.annotate(extract(transformer.model, since_timestamp))
             if transformer.defer:
                 queryset = queryset.defer(*transformer.defer)
             if transformer.select_related:
