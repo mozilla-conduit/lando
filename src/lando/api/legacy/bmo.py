@@ -10,6 +10,7 @@ from lando.utils.cache import cache_method
 logger = logging.getLogger(__name__)
 
 SECURITY_KEYWORDS = ("sec-critical", "sec-high")
+TICK_TOCK_KEYWORD = "tick-tock"
 UNSET_STATUS_FLAG_VALUES = ("", "---")
 
 
@@ -22,16 +23,39 @@ class BugFetchError(Exception):
     """
 
 
-def security_keyword(bug: dict) -> str | None:
-    """Return the bug's sec-critical/sec-high keyword, or `None` if it has neither.
+def security_keyword(
+    bug: dict, keywords: Iterable[str] = SECURITY_KEYWORDS
+) -> str | None:
+    """Return the first of `keywords` present on the bug, or `None` if none are.
 
-    When both are somehow present, `sec-critical` takes precedence.
+    Defaults to the sec-critical/sec-high keywords, where `sec-critical` takes
+    precedence when both are somehow present.
     """
-    keywords = set(bug.get("keywords", []))
-    for keyword in SECURITY_KEYWORDS:
-        if keyword in keywords:
+    bug_keywords = set(bug.get("keywords", []))
+    for keyword in keywords:
+        if keyword in bug_keywords:
             return keyword
     return None
+
+
+def is_tick_tock(bug: dict) -> bool:
+    """Return whether the bug has the tick-tock keyword."""
+    return security_keyword(bug, (TICK_TOCK_KEYWORD,)) is not None
+
+
+def held_for_security_team(
+    bugs_by_id: dict[int, dict] | None, bug_ids: set[int]
+) -> bool:
+    """Return whether a landing of the secure `bug_ids` must wait for the security team.
+
+    Fails closed: holds when BMO data could not be fetched (`None`), when BMO omits
+    any of `bug_ids` (so its keywords are unknown), or when any of them is tick-tock.
+    """
+    if not bug_ids:
+        return False
+    if bugs_by_id is None or bug_ids - set(bugs_by_id):
+        return True
+    return any(is_tick_tock(bugs_by_id[bug_id]) for bug_id in bug_ids)
 
 
 def unset_status_flags(bug: dict, prefix: str) -> list[str]:
@@ -79,6 +103,14 @@ def unverified_status_flags_message(bug_ids: Iterable[int]) -> str:
     return (
         f"Lando could not verify the status flags on {subject} in Bugzilla. "
         f"Please ensure {pronoun} status flags are set before landing."
+    )
+
+
+def unverifiable_secure_bug_message(bug_id: int) -> str:
+    """Return the blocker message when a secure revision's bug can't be checked."""
+    return (
+        f"Bug {bug_id} could not be checked in Bugzilla, so this secure revision "
+        "can't be landed until Bugzilla is reachable."
     )
 
 
