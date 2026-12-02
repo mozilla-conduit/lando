@@ -79,9 +79,8 @@ class ModelTransformer:
     # Fields to defer (not load from the database) during extraction.
     defer: tuple[str, ...] = ()
 
-    def annotate(self, queryset: QuerySet) -> QuerySet:
-        """Override to add any annotations `transform` reads to the extracted queryset."""
-        return queryset
+    # Annotations that `transform` reads, added to the queryset during extraction.
+    annotations: dict[str, Any] = {}
 
     @property
     def name(self) -> str:
@@ -251,11 +250,10 @@ class HackbotResolutionTransformer(ModelTransformer):
     )
     defer = ("conflict_diff", "patch", "resolution_diff")
 
-    def annotate(self, queryset: QuerySet) -> QuerySet:
-        """Annotate whether each resolution has a patch, since `patch` is deferred."""
-        return queryset.annotate(
-            has_patch=ExpressionWrapper(~Q(patch=""), output_field=BooleanField())
-        )
+    # `patch` is deferred, so whether it is set is computed in the database.
+    annotations = {
+        "has_patch": ExpressionWrapper(~Q(patch=""), output_field=BooleanField()),
+    }
 
     def transform(self, instance: BaseModel) -> dict[str, Any]:
         """Transform a `HackbotResolution` instance for loading.
@@ -263,7 +261,7 @@ class HackbotResolutionTransformer(ModelTransformer):
         Renames the Django FK field `job_id` to `uplift_job_id`, and exports only
         the structured parts of Hackbot's `findings`. Its free text can describe
         security patches before they are public, so it is never exported. Expects
-        the instance to come from a queryset passed through `annotate`.
+        the instance to come from a queryset with `annotations` applied.
         """
         data = super().transform(instance)
         data["uplift_job_id"] = instance.job_id
@@ -804,7 +802,9 @@ class Command(BaseCommand):
         for transformer in TRANSFORMERS:
             logger.info("Processing %s.", transformer.name)
 
-            queryset = transformer.annotate(extract(transformer.model, since_timestamp))
+            queryset = extract(transformer.model, since_timestamp)
+            if transformer.annotations:
+                queryset = queryset.annotate(**transformer.annotations)
             if transformer.defer:
                 queryset = queryset.defer(*transformer.defer)
             if transformer.select_related:

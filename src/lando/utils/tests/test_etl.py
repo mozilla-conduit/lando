@@ -449,7 +449,7 @@ def make_hackbot_resolution(make_repo):
 def extract_hackbot_resolution(resolution: HackbotResolution) -> HackbotResolution:
     """Re-fetch `resolution` the way the ETL extracts it."""
     transformer = HackbotResolutionTransformer()
-    queryset = transformer.annotate(HackbotResolution.objects.all())
+    queryset = HackbotResolution.objects.annotate(**transformer.annotations)
     return queryset.defer(*transformer.defer).get(pk=resolution.pk)
 
 
