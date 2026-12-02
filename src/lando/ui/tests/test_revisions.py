@@ -154,3 +154,4 @@ def test_RevisionView_get_from_middle_revision(
 
     assert len(jobs) == 1
     assert jobs[0].id == t.id
+    jobs = context_data["landing_jobs"]
