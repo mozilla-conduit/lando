@@ -1,16 +1,16 @@
-from typing import Callable
+from typing import Any, Callable
 from unittest import mock
 
 import pytest
-from django.http.response import Http404
+from django.contrib.auth.models import User
+from django.test import Client
 
-from lando.api.legacy.projects import NEEDS_DATA_CLASSIFICATION_SLUG
 from lando.api.tests.mocks import PhabricatorDouble
 from lando.main.models import (
     JobStatus,
+    Repo,
 )
 from lando.main.scm import SCMType
-from lando.ui.legacy.revisions import RevisionView
 
 
 @pytest.fixture
@@ -25,18 +25,26 @@ def mock_phabricator_user_request() -> mock.Mock:
 
 
 @pytest.mark.django_db(transaction=True)
-def test_RevisionView_get_unauthorised_or_missing(
+def test_RevisionView_get_no_phabricator_api_key(
+    authenticated_client: Client,
+    user: User,
+    user_plaintext_password: str,
     mock_phabricator_user_request: mock.Mock,
+    needs_data_classification_project: dict[str, Any],
     phabdouble: PhabricatorDouble,
     repo_mc: Callable,
     make_landing_job: Callable,
 ):
-    phabdouble.project(NEEDS_DATA_CLASSIFICATION_SLUG)
+    """Revisions not returned by Phabricator for any reason should result in a 404.
+
+    Simulate a request to Phabricator for a revision that the authenticated user
+    (with or without a Phabricator key) is not allowed to see in Phabricator.
+    """
     phab_repo = phabdouble.repo()
     repo = repo_mc(SCMType.GIT, name=phab_repo["name"])
 
-    # Create a transplant pointing at a revision that will not
-    # be returned by phabricator.
+    # Create a transplant pointing at a revision that doesn't exist,
+    # and thus will not be returned by the PhabricatorDouble.
     make_landing_job(
         target_repo=repo,
         landing_path=[(1, 1)],
@@ -48,23 +56,34 @@ def test_RevisionView_get_unauthorised_or_missing(
     with pytest.raises(Http404):
         RevisionView().get(mock_phabricator_user_request, revision_id=1)
 
+    response = authenticated_client.get("/D1/")
 
-@mock.patch("lando.ui.legacy.revisions.TemplateResponse")
+    assert response.status_code == 404, (
+        "A stack for which Phabricator did not return data should result in a 404"
+    )
+    assert "The URL you requested (/D1/) could not be found." in response.text, (
+        "A default not found message should be returned"
+    )
+    assert (
+        "If you were trying to view a stack which includes a secure revision"
+        in response.text
+    ), (
+        "A hint suggesting to set a phabricator_api_key for secure revisions access should be included"
+    )
 @pytest.mark.django_db(transaction=True)
     # Clear the user's phabricator key so the validity check on the optional
-    # `phabricator_api_key` in the
     # `require_phabricator_api_key` decorator pass.
     user.profile.clear_phabricator_elements()
-    mock_template_response: mock.Mock,
+    authenticated_client: Client,
+    user: User,
+    needs_data_classification_project: dict[str, Any],
+    mocked_repo_config: mock.Mock,
+    release_management_project,
     phabdouble: PhabricatorDouble,
     make_landing_job: Callable,
-    repo_mc: Callable,
-    mock_phabricator_user_request: mock.Mock,
 ):
-
-    phabdouble.project(NEEDS_DATA_CLASSIFICATION_SLUG)
     phab_repo = phabdouble.repo()
-    repo = repo_mc(SCMType.GIT, name=phab_repo["name"])
+    repo = Repo.objects.get(name=phab_repo["name"])
 
     d1a = phabdouble.diff()
     r1 = phabdouble.revision(diff=d1a, repo=phab_repo)
@@ -77,7 +96,7 @@ def test_RevisionView_get_unauthorised_or_missing(
     r3 = phabdouble.revision(diff=d3, repo=phab_repo, depends_on=[r1])
 
     d_not_in_stack = phabdouble.diff()
-    r_not_in_stack = phabdouble.revision(diff=d_not_in_stack, repo=phabdouble.repo())
+    r_not_in_stack = phabdouble.revision(diff=d_not_in_stack, repo=phab_repo)
 
     t1 = make_landing_job(
         target_repo=repo,
@@ -106,11 +125,9 @@ def test_RevisionView_get_unauthorised_or_missing(
         status=JobStatus.LANDED,
     )
 
-    RevisionView().get(mock_phabricator_user_request, revision_id=r2["id"])
+    context_data = authenticated_client.get(f"/D{r2['id']}/").context_data
 
-    mock_template_response.assert_called_once()
-
-    jobs = mock_template_response.call_args.kwargs["context"]["landing_jobs"]
+    jobs = context_data["landing_jobs"]
 
     assert len(jobs) == 4
 
@@ -119,7 +136,6 @@ def test_RevisionView_get_unauthorised_or_missing(
     assert all(t.id in tmap for t in (t1, t2, t3, t4))
 
 
-@mock.patch("lando.ui.legacy.revisions.TemplateResponse")
 @pytest.mark.django_db(transaction=True)
 def test_RevisionView_get_from_middle_revision(
     mock_template_response: mock.Mock,
@@ -127,12 +143,9 @@ def test_RevisionView_get_from_middle_revision(
     phabdouble: PhabricatorDouble,
     repo_mc: Callable,
     make_landing_job: Callable,
-):
     phabdouble.project(NEEDS_DATA_CLASSIFICATION_SLUG)
     phab_repo = phabdouble.repo()
-    repo_mc(SCMType.GIT, name=phab_repo["name"])
 
-    d1 = phabdouble.diff()
     r1 = phabdouble.revision(diff=d1, repo=phab_repo)
 
     d2 = phabdouble.diff()
