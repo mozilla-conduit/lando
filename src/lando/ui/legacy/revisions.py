@@ -562,7 +562,7 @@ class RevisionView(LandoView):
 
         # Request all previous landing jobs for the stack.
         landing_jobs = LandingJob.revisions_query(
-            r["id"].removeprefix("D") for r in stack["revisions"]
+            revision_id_to_int(r["id"]) for r in stack["revisions"]
         ).all()
 
         # The revision may appear in many `landable_paths`` if it has
