@@ -47,7 +47,7 @@ endif
 
 .PHONY: bench
 # Benchmarks are automatically disabled if xdist is on.
-bench: ARGS_BENCH=--numprocesses 0 --benchmark-only
+bench: ARGS_BENCH=--numprocesses 0 --no-cov --benchmark-only
 bench: test-py
 bench: ## run benchmark tests
 
