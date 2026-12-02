@@ -123,7 +123,7 @@ and restore the default with
 
 ### Benchmarking
 
-There is a `bench` target that runs Python benchmark via `pytest-benchmark`.
+There is a `bench` target that runs Python benchmarks via `pytest-benchmark`.
 
 When run with
 
