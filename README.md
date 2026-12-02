@@ -130,7 +130,7 @@ When run with
     make bench
 
 only instrumented tests will be exercised. A test can be instrumented by
-relying on the `benchmark` fixture. it is a `Callable` that can be used to wrap
+relying on the `benchmark` fixture. It is a `Callable` that can be used to wrap
 the desired method to micro-benchmark, e.g., from
 
     method_under_test(arg1, arg2)
