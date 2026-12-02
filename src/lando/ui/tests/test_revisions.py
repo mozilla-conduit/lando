@@ -51,7 +51,10 @@ def test_RevisionView_get_unauthorised_or_missing(
 
 @mock.patch("lando.ui.legacy.revisions.TemplateResponse")
 @pytest.mark.django_db(transaction=True)
-def test_RevisionView_get_for_entire_stack(
+    # Clear the user's phabricator key so the validity check on the optional
+    # `phabricator_api_key` in the
+    # `require_phabricator_api_key` decorator pass.
+    user.profile.clear_phabricator_elements()
     mock_template_response: mock.Mock,
     phabdouble: PhabricatorDouble,
     make_landing_job: Callable,
