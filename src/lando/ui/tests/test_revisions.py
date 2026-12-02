@@ -51,10 +51,10 @@ def test_RevisionView_get_no_phabricator_api_key(
         status=JobStatus.SUBMITTED,
     )
 
-    mock_phabricator_user_request.user.profile.phabricator_api_key = None
-
-    with pytest.raises(Http404):
-        RevisionView().get(mock_phabricator_user_request, revision_id=1)
+    # Clear the user's phabricator key so the validity check on the optional
+    # `phabricator_api_key` in the
+    # `require_phabricator_api_key` decorator pass.
+    user.profile.clear_phabricator_elements()
 
     response = authenticated_client.get("/D1/")
 
@@ -70,10 +70,10 @@ def test_RevisionView_get_no_phabricator_api_key(
     ), (
         "A hint suggesting to set a phabricator_api_key for secure revisions access should be included"
     )
+
+
 @pytest.mark.django_db(transaction=True)
-    # Clear the user's phabricator key so the validity check on the optional
-    # `require_phabricator_api_key` decorator pass.
-    user.profile.clear_phabricator_elements()
+def test_RevisionView_get_for_entire_stack(
     authenticated_client: Client,
     user: User,
     needs_data_classification_project: dict[str, Any],
@@ -138,23 +138,23 @@ def test_RevisionView_get_no_phabricator_api_key(
 
 @pytest.mark.django_db(transaction=True)
 def test_RevisionView_get_from_middle_revision(
-    mock_template_response: mock.Mock,
-    mock_phabricator_user_request: mock.Mock,
+    authenticated_client: Client,
+    needs_data_classification_project: dict[str, Any],
+    mocked_repo_config: mock.Mock,
+    release_management_project,
     phabdouble: PhabricatorDouble,
-    repo_mc: Callable,
     make_landing_job: Callable,
-    phabdouble.project(NEEDS_DATA_CLASSIFICATION_SLUG)
+):
     phab_repo = phabdouble.repo()
 
+    d1 = phabdouble.diff()
     r1 = phabdouble.revision(diff=d1, repo=phab_repo)
 
     d2 = phabdouble.diff()
     r2 = phabdouble.revision(diff=d2, repo=phab_repo, depends_on=[r1])
 
-    authenticated_client: Client,
-    needs_data_classification_project: dict[str, Any],
-    mocked_repo_config: mock.Mock,
-    release_management_project,
+    d3 = phabdouble.diff()
+    r3 = phabdouble.revision(diff=d3, repo=phab_repo, depends_on=[r1])
 
     t = make_landing_job(
         landing_path=[(r1["id"], d1["id"]), (r2["id"], d2["id"]), (r3["id"], d3["id"])],
@@ -163,8 +163,7 @@ def test_RevisionView_get_from_middle_revision(
 
     context_data = authenticated_client.get(f"/D{r2['id']}/").context_data
 
-    jobs = mock_template_response.call_args.kwargs["context"]["landing_jobs"]
+    jobs = context_data["landing_jobs"]
 
     assert len(jobs) == 1
     assert jobs[0].id == t.id
-    jobs = context_data["landing_jobs"]
