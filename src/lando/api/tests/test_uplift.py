@@ -1820,6 +1820,86 @@ def test_uplift_worker_three_way_rebase_conflict_reports_breakdown(
     )
 
 
+@pytest.mark.django_db
+def test_uplift_worker_three_way_rebase_conflict_hands_off_to_hackbot(
+    repo_mc: Callable,
+    git_repo: Path,
+    user,
+    uplift_worker,
+    create_patch_revision: Callable,
+    monkeypatch: pytest.MonkeyPatch,
+    make_uplift_job_with_revisions: Callable,
+    mock_uplift_email_tasks,
+    hackbot_uplift_enabled,
+    apply_patch: Callable,
+    three_way_base_diff: str,
+    three_way_conflicting_diff: str,
+    three_way_patch: str,
+):
+    """A rebase conflict is handed to Hackbot with the rebase's conflicted tree."""
+    base_sha = setup_three_way_repo(
+        git_repo, apply_patch, three_way_base_diff, three_way_conflicting_diff
+    )
+
+    repo = repo_mc(SCMType.GIT, name="firefox-beta", approval_required=True)
+    uplift_worker.worker_instance.three_way_merge_enabled = True
+
+    revision = create_patch_revision(1, patch=three_way_patch)
+    revision.base_revision = base_sha
+    revision.save()
+
+    job = make_uplift_job_with_revisions(repo, user, [revision])
+    job.submission.resolve_conflicts_with_ai = True
+    job.submission.save()
+    mock_moz_phab_uplift(monkeypatch, uplift_worker, [8000])
+
+    start_resolution = mock.MagicMock(
+        return_value=hackbot.RunRef(
+            run_id=HACKBOT_RUN_ID, agent="uplift-resolve", status="pending"
+        )
+    )
+    monkeypatch.setattr(
+        hackbot.HackbotClient, "start_uplift_resolution", start_resolution
+    )
+    poll_task = mock.MagicMock()
+    monkeypatch.setattr(
+        "lando.api.legacy.workers.uplift_worker.poll_hackbot_resolution", poll_task
+    )
+
+    raised_conflicts = []
+    original_rebase_onto = GitSCM.rebase_onto
+
+    def spy_rebase_onto(scm: GitSCM, new_base: str, upstream: str):
+        try:
+            original_rebase_onto(scm, new_base, upstream)
+        except PatchConflict as exc:
+            raised_conflicts.append(exc)
+            raise
+
+    monkeypatch.setattr(GitSCM, "rebase_onto", spy_rebase_onto)
+
+    assert uplift_worker.run_job(job), (
+        "Handing a conflict to Hackbot should finish the worker's part of the job."
+    )
+
+    job.refresh_from_db()
+    assert job.status == JobStatus.WAITING, "The job should wait on Hackbot."
+    start_resolution.assert_called_once()
+    assert len(raised_conflicts) == 1, "The rebase should have raised one conflict."
+
+    resolution = job.hackbot_resolution
+    assert resolution.conflict_revision == revision, (
+        "The resolution should record which revision conflicted."
+    )
+    assert resolution.conflict_diff == raised_conflicts[0].conflict_diff, (
+        "The resolution should save the conflicted tree the rebase captured."
+    )
+    assert "+<<<<<<<" in resolution.conflict_diff, (
+        "The saved conflicted tree should hold the conflict markers."
+    )
+    poll_task.apply_async.assert_called_once_with(args=(resolution.id,))
+
+
 PATCH_ADDS_HG_DIRECTORY = r"""
 # HG changeset patch
 # User Test User <test@example.com>
