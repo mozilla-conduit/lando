@@ -27,7 +27,7 @@ dependencies = [
     "kombu",
     "more-itertools",
     "mots",
-    "MozPhab==2.25.0",
+    "MozPhab==2.26.0",
     "mozilla_django_oidc",
     "networkx",
     "psycopg2-binary",
@@ -68,7 +68,7 @@ lando = "lando.manage:main"
 
 [build-system]
 requires = [
-    "setuptools>=64",
+    "setuptools>=84.2.1",
     "setuptools_scm>=8",
     "pip",
     "pip-tools",
