@@ -15,7 +15,7 @@ from lando.api.legacy.revisions import (
     get_bug_id_for_stack_tips,
     seed_revisions_from_phabricator,
 )
-from lando.api.legacy.validation import parse_revision_ids
+from lando.api.legacy.validation import parse_revision_ids, revision_id_to_int
 from lando.main.auth import force_auth_refresh, require_phabricator_api_key
 from lando.main.models import LandingJob, Profile, Repo
 from lando.main.models.jobs import JobStatus
