@@ -27,7 +27,10 @@ from lando.api.legacy.uplift import (
     truncate_to_bytes,
 )
 from lando.api.legacy.workers.uplift_worker import HACKBOT_SKIPPED_NO_CONFLICTED_TREE
-from lando.api.tests.test_landings import PATCH_CHANGE_MISSING_CONTENT
+from lando.api.tests.test_landings import (
+    PATCH_CHANGE_MISSING_CONTENT,
+    setup_three_way_repo,
+)
 from lando.conftest import (
     UPDATED_UPLIFT_ASSESSMENT_ANSWERS,
     UPLIFT_ASSESSMENT_ANSWERS,
@@ -1375,6 +1378,526 @@ def test_uplift_worker_fallback_to_patch_when_no_landing_commit_id(
 
     mock_success_task.apply_async.assert_called()
     mock_failure_task.apply_async.assert_not_called()
+
+
+def setup_mixed_stack_repo(
+    git_repo: Path,
+    apply_patch: Callable,
+    base_diff: str,
+    landed_diff: str,
+    train_diff: str,
+) -> tuple[str, str]:
+    """Seed `git_repo` with a base, a landed commit on `autoland`, and a train commit.
+
+    The landed commit applies `landed_diff` on an `autoland` branch off the base,
+    and the train commit applies `train_diff` on `main`. Returns the base commit SHA
+    and the landed commit SHA.
+    """
+    scm = GitSCM(str(git_repo))
+    apply_patch(scm, base_diff, "Base content for 3-way test")
+    base_sha = scm.head_ref()
+
+    subprocess.run(
+        ["git", "switch", "-c", "autoland", base_sha], check=True, cwd=git_repo
+    )
+    apply_patch(scm, landed_diff, "Bug 123: modify line 8")
+    landed_sha = scm.head_ref()
+
+    subprocess.run(["git", "switch", "main"], check=True, cwd=git_repo)
+    apply_patch(scm, train_diff, "Change a line on the train")
+    return base_sha, landed_sha
+
+
+def mock_moz_phab_uplift(
+    monkeypatch: pytest.MonkeyPatch, uplift_worker, revision_ids: list[int]
+):
+    """Stub out `moz-phab uplift` to report `revision_ids`, and the form update task."""
+
+    def write_uplift_commits(job_arg, base_rev, env, output_path):
+        commits = [{"rev_id": revision_id} for revision_id in revision_ids]
+        with open(output_path, "w", encoding="utf-8") as output_file:
+            json.dump({"commits": commits}, output_file)
+
+    monkeypatch.setattr(uplift_worker, "run_moz_phab_uplift", write_uplift_commits)
+    monkeypatch.setattr(
+        "lando.api.legacy.workers.uplift_worker.set_uplift_request_form_on_revision",
+        mock.MagicMock(),
+    )
+
+
+@pytest.mark.parametrize(
+    "three_way_enabled, expected_status",
+    [
+        # D2's `base_revision` is D1's local commit, which isn't in the repo, so
+        # D2 is applied at D1's landed commit.
+        pytest.param(True, JobStatus.LANDED, id="missing-base-uses-landed-parent"),
+        # Without the 3-way flow, D2 is applied 2-way at the tip, where the train's
+        # change to its context rejects it.
+        pytest.param(False, JobStatus.FAILED, id="2-way-at-tip-rejects"),
+    ],
+)
+@pytest.mark.django_db
+def test_uplift_worker_mixed_stack_applies_unlanded_revision_at_landed_parent(
+    three_way_enabled: bool,
+    expected_status: str,
+    repo_mc: Callable,
+    git_repo: Path,
+    user,
+    uplift_worker,
+    create_patch_revision: Callable,
+    monkeypatch: pytest.MonkeyPatch,
+    make_uplift_job_with_revisions: Callable,
+    mock_uplift_email_tasks,
+    apply_patch: Callable,
+    three_way_base_diff: str,
+    three_way_patch_diff: str,
+    three_way_context_shift_diff: str,
+    three_way_patch: str,
+    three_way_patch_dependent_patch: str,
+):
+    """An unlanded revision written on a landed one applies at that landed commit."""
+    base_sha, landed_d1_sha = setup_mixed_stack_repo(
+        git_repo,
+        apply_patch,
+        three_way_base_diff,
+        three_way_patch_diff,
+        three_way_context_shift_diff,
+    )
+
+    repo = repo_mc(SCMType.GIT, name="firefox-beta", approval_required=True)
+    uplift_worker.worker_instance.three_way_merge_enabled = three_way_enabled
+
+    landed_revision = create_patch_revision(1, patch=three_way_patch)
+    RevisionLandingJob.objects.create(revision=landed_revision, commit_id=landed_d1_sha)
+
+    unlanded_revision = create_patch_revision(2, patch=three_way_patch_dependent_patch)
+    unlanded_revision.base_revision = "a" * 40
+    unlanded_revision.first_public_parent = base_sha
+    unlanded_revision.save()
+
+    job = make_uplift_job_with_revisions(
+        repo, user, [landed_revision, unlanded_revision]
+    )
+    mock_moz_phab_uplift(monkeypatch, uplift_worker, [8000, 8001])
+
+    uplift_worker.run_job(job)
+
+    job.refresh_from_db()
+    assert job.status == expected_status, (
+        "D2 should apply only when it can be rebased from D1's landed commit."
+    )
+    if expected_status == JobStatus.LANDED:
+        applied_lines = repo.scm.read_checkout_file("test.txt").splitlines()
+        assert "line6 changed on tip" in applied_lines, (
+            "The train's own change should be kept."
+        )
+        assert "line8 modified by patch" in applied_lines, (
+            "D1 should be cherry-picked from its landed commit."
+        )
+        assert "line9 modified by the revision above" in applied_lines, (
+            "D2 should be rebased onto the train from D1's landed commit."
+        )
+        train_head = repo.scm.describe_commit("origin/main").hash
+        assert repo.scm.describe_commit("HEAD~2").hash == train_head, (
+            "Only D1 and D2 should be replayed on top of the train."
+        )
+
+
+BASE_REVISION = "b" * 40
+PREVIOUS_UNREBASED_COMMIT = "c" * 40
+FIRST_PUBLIC_PARENT = "d" * 40
+
+
+@pytest.mark.parametrize(
+    "base_revision, previous_unrebased_commit, "
+    "first_public_parent, existing_commits, expected",
+    [
+        # Every base in the repo is tried, in order.
+        pytest.param(
+            BASE_REVISION,
+            PREVIOUS_UNREBASED_COMMIT,
+            FIRST_PUBLIC_PARENT,
+            {BASE_REVISION, PREVIOUS_UNREBASED_COMMIT, FIRST_PUBLIC_PARENT},
+            [BASE_REVISION, PREVIOUS_UNREBASED_COMMIT, FIRST_PUBLIC_PARENT],
+            id="all-present-in-order",
+        ),
+        # A `base_revision` missing from the repo, like a local commit, is skipped.
+        pytest.param(
+            BASE_REVISION,
+            PREVIOUS_UNREBASED_COMMIT,
+            FIRST_PUBLIC_PARENT,
+            {PREVIOUS_UNREBASED_COMMIT, FIRST_PUBLIC_PARENT},
+            [PREVIOUS_UNREBASED_COMMIT, FIRST_PUBLIC_PARENT],
+            id="base-missing",
+        ),
+        # The first revision in the job has no previous commit.
+        pytest.param(
+            BASE_REVISION,
+            None,
+            FIRST_PUBLIC_PARENT,
+            {BASE_REVISION, FIRST_PUBLIC_PARENT},
+            [BASE_REVISION, FIRST_PUBLIC_PARENT],
+            id="first-revision-has-no-previous",
+        ),
+        # Nothing recorded means there is nothing to reconstruct onto.
+        pytest.param("", None, "", set(), [], id="nothing-recorded"),
+        # Recorded bases that are all missing from the repo leave only the tip.
+        pytest.param(
+            BASE_REVISION,
+            PREVIOUS_UNREBASED_COMMIT,
+            FIRST_PUBLIC_PARENT,
+            set(),
+            [],
+            id="none-in-repo",
+        ),
+    ],
+)
+@pytest.mark.django_db
+def test_three_way_bases(
+    uplift_worker,
+    base_revision: str,
+    previous_unrebased_commit: str | None,
+    first_public_parent: str,
+    existing_commits: set[str],
+    expected: list[str],
+):
+    """`three_way_bases` returns the recorded bases in the repo, in order."""
+    uplift_worker.worker_instance.three_way_merge_enabled = True
+    revision = mock.Mock(
+        base_revision=base_revision, first_public_parent=first_public_parent
+    )
+    scm = mock.Mock()
+    # `supports_3way_apply` is a property, so assign the value directly.
+    scm.supports_3way_apply = True
+    scm.commit_exists.side_effect = lambda commit_hash: commit_hash in existing_commits
+
+    bases = uplift_worker.three_way_bases(scm, previous_unrebased_commit, revision)
+    assert bases == expected, (
+        "`three_way_bases` should return the recorded bases in the repo, in order."
+    )
+
+
+@pytest.mark.parametrize(
+    "provide_base, provide_parent, expected_status",
+    [
+        # With the base available, the worker applies there and rebases, so the
+        # context shift is recovered and the uplift succeeds.
+        pytest.param(True, False, JobStatus.LANDED, id="with-base-recovers"),
+        # When the base is absent but the first public parent is available, the
+        # worker applies there and rebases, so the uplift succeeds.
+        pytest.param(False, True, JobStatus.LANDED, id="with-parent-recovers"),
+        # Without either, the worker applies at the tip with a 2-way apply, which
+        # the context shift defeats.
+        pytest.param(False, False, JobStatus.FAILED, id="without-base-or-parent-fails"),
+    ],
+)
+@pytest.mark.django_db
+def test_uplift_worker_three_way_handles_context_shift(
+    provide_base: bool,
+    provide_parent: bool,
+    expected_status: str,
+    repo_mc: Callable,
+    git_repo: Path,
+    user,
+    uplift_worker,
+    create_patch_revision: Callable,
+    monkeypatch: pytest.MonkeyPatch,
+    make_uplift_job_with_revisions: Callable,
+    mock_uplift_email_tasks,
+    apply_patch: Callable,
+    three_way_base_diff: str,
+    three_way_context_shift_diff: str,
+    three_way_patch: str,
+):
+    """A recorded base lets the worker recover a context shift that 2-way rejects."""
+    base_sha = setup_three_way_repo(
+        git_repo, apply_patch, three_way_base_diff, three_way_context_shift_diff
+    )
+
+    repo = repo_mc(SCMType.GIT, name="firefox-beta", approval_required=True)
+    uplift_worker.worker_instance.three_way_merge_enabled = True
+
+    revision = create_patch_revision(1, patch=three_way_patch)
+    if provide_base:
+        revision.base_revision = base_sha
+    if provide_parent:
+        revision.base_revision = "a" * 40
+        revision.first_public_parent = base_sha
+    revision.save()
+
+    job = make_uplift_job_with_revisions(repo, user, [revision])
+    mock_moz_phab_uplift(monkeypatch, uplift_worker, [8000])
+
+    uplift_worker.run_job(job)
+
+    job.refresh_from_db()
+    assert job.status == expected_status, (
+        "Base availability should determine whether the context shift uplifts."
+    )
+    if expected_status == JobStatus.LANDED:
+        applied_lines = repo.scm.read_checkout_file("test.txt").splitlines()
+        assert "line6 changed on tip" in applied_lines, (
+            "The train's own change should be kept."
+        )
+        assert "line8 modified by patch" in applied_lines, (
+            "The revision should be rebased onto the train."
+        )
+
+
+@pytest.mark.django_db
+def test_uplift_worker_mixed_stack_chains_unlanded_revisions(
+    repo_mc: Callable,
+    git_repo: Path,
+    user,
+    uplift_worker,
+    create_patch_revision: Callable,
+    monkeypatch: pytest.MonkeyPatch,
+    make_uplift_job_with_revisions: Callable,
+    mock_uplift_email_tasks,
+    apply_patch: Callable,
+    three_way_base_diff: str,
+    three_way_patch_diff: str,
+    three_way_context_shift_diff: str,
+    three_way_patch: str,
+    three_way_patch_dependent_patch: str,
+    three_way_second_dependent_patch: str,
+):
+    """Each unlanded revision applies at the unrebased commit of the one below it.
+
+    D1 landed as L1. D2 fits only at L1, and D3 fits only at D2's commit on L1, as
+    it edits D2's line and keeps the line 6 that the train changed.
+    """
+    base_sha, landed_d1_sha = setup_mixed_stack_repo(
+        git_repo,
+        apply_patch,
+        three_way_base_diff,
+        three_way_patch_diff,
+        three_way_context_shift_diff,
+    )
+
+    repo = repo_mc(SCMType.GIT, name="firefox-beta", approval_required=True)
+    uplift_worker.worker_instance.three_way_merge_enabled = True
+
+    landed_revision = create_patch_revision(1, patch=three_way_patch)
+    RevisionLandingJob.objects.create(revision=landed_revision, commit_id=landed_d1_sha)
+
+    middle_revision = create_patch_revision(2, patch=three_way_patch_dependent_patch)
+    middle_revision.base_revision = "a" * 40
+    middle_revision.save()
+
+    top_revision = create_patch_revision(3, patch=three_way_second_dependent_patch)
+    top_revision.base_revision = "b" * 40
+    top_revision.save()
+
+    job = make_uplift_job_with_revisions(
+        repo, user, [landed_revision, middle_revision, top_revision]
+    )
+    mock_moz_phab_uplift(monkeypatch, uplift_worker, [8000, 8001, 8002])
+
+    uplift_worker.run_job(job)
+
+    job.refresh_from_db()
+    assert job.status == JobStatus.LANDED, (
+        "D3 should apply at D2's unrebased commit and rebase onto the train."
+    )
+    applied_lines = repo.scm.read_checkout_file("test.txt").splitlines()
+    assert "line6 changed on tip" in applied_lines, (
+        "The train's own change should be kept."
+    )
+    assert "line8 modified by patch" in applied_lines, (
+        "D1 should be cherry-picked from its landed commit."
+    )
+    assert "line9 modified by the top revision" in applied_lines, (
+        "D3's change should replace D2's on line 9."
+    )
+    train_head = repo.scm.describe_commit("origin/main").hash
+    assert repo.scm.describe_commit("HEAD~3").hash == train_head, (
+        "Only D1, D2 and D3 should be replayed on top of the train."
+    )
+
+
+@pytest.mark.django_db
+def test_uplift_worker_three_way_fallback_conflict_reports_breakdown(
+    repo_mc: Callable,
+    git_repo: Path,
+    caplog: pytest.LogCaptureFixture,
+    user,
+    uplift_worker,
+    create_patch_revision: Callable,
+    monkeypatch: pytest.MonkeyPatch,
+    make_uplift_job_with_revisions: Callable,
+    mock_uplift_email_tasks,
+    apply_patch: Callable,
+    three_way_base_diff: str,
+    three_way_context_shift_diff: str,
+    three_way_unapplicable_patch: str,
+):
+    """A diff rejected at its recorded base and at the tip fails with a breakdown."""
+    base_sha = setup_three_way_repo(
+        git_repo, apply_patch, three_way_base_diff, three_way_context_shift_diff
+    )
+
+    repo = repo_mc(SCMType.GIT, name="firefox-beta", approval_required=True)
+    uplift_worker.worker_instance.three_way_merge_enabled = True
+
+    revision = create_patch_revision(1, patch=three_way_unapplicable_patch)
+    revision.base_revision = base_sha
+    revision.save()
+
+    job = make_uplift_job_with_revisions(repo, user, [revision])
+    mock_moz_phab_uplift(monkeypatch, uplift_worker, [8000])
+
+    assert not uplift_worker.run_job(job), "The job should not complete."
+
+    job.refresh_from_db()
+    assert job.status == JobStatus.FAILED, (
+        "A diff that applies at neither base should fail the job."
+    )
+    assert f"does not apply at {base_sha}" in caplog.text, (
+        "The recorded base should have been tried and abandoned."
+    )
+    assert "test.txt" in job.error, "The job error should name the rejected file."
+
+    assert job.error_breakdown, "A rejected diff should produce an error breakdown."
+    failed_paths = [path["path"] for path in job.error_breakdown["failed_paths"]]
+    assert failed_paths == ["test.txt"], (
+        "The breakdown should record only the rejected path, not leftovers from "
+        "the abandoned attempt."
+    )
+    assert job.error_breakdown["rejects_paths"]["test.txt"].get("content"), (
+        "The breakdown should carry the rejected hunk for display."
+    )
+
+
+@pytest.mark.django_db
+def test_uplift_worker_three_way_rebase_conflict_reports_breakdown(
+    repo_mc: Callable,
+    git_repo: Path,
+    user,
+    uplift_worker,
+    create_patch_revision: Callable,
+    monkeypatch: pytest.MonkeyPatch,
+    make_uplift_job_with_revisions: Callable,
+    mock_uplift_email_tasks,
+    apply_patch: Callable,
+    three_way_base_diff: str,
+    three_way_conflicting_diff: str,
+    three_way_patch: str,
+):
+    """A genuine conflict while rebasing onto the train fails with a breakdown."""
+    base_sha = setup_three_way_repo(
+        git_repo, apply_patch, three_way_base_diff, three_way_conflicting_diff
+    )
+
+    repo = repo_mc(SCMType.GIT, name="firefox-beta", approval_required=True)
+    uplift_worker.worker_instance.three_way_merge_enabled = True
+
+    revision = create_patch_revision(1, patch=three_way_patch)
+    revision.base_revision = base_sha
+    revision.save()
+
+    job = make_uplift_job_with_revisions(repo, user, [revision])
+    mock_moz_phab_uplift(monkeypatch, uplift_worker, [8000])
+
+    assert not uplift_worker.run_job(job), "The job should not complete."
+
+    job.refresh_from_db()
+    assert job.status == JobStatus.FAILED, "A true 3-way conflict should fail the job."
+    assert "test.txt" in job.error, "The job error should name the conflicting file."
+    assert "conflict" in job.error.lower(), (
+        "The job error should indicate a merge conflict."
+    )
+
+    assert job.error_breakdown, "A conflict should produce an error breakdown."
+    rejects_paths = job.error_breakdown.get("rejects_paths")
+    assert rejects_paths, "The breakdown should record the conflicting paths."
+    assert rejects_paths["test.txt"].get("content"), (
+        "The breakdown should include the conflict content for display."
+    )
+    failed_paths = [path["path"] for path in job.error_breakdown["failed_paths"]]
+    assert set(failed_paths) == set(rejects_paths.keys()), (
+        "`failed_paths` and `rejects_paths` should be consistent."
+    )
+
+
+@pytest.mark.django_db
+def test_uplift_worker_three_way_rebase_conflict_hands_off_to_hackbot(
+    repo_mc: Callable,
+    git_repo: Path,
+    user,
+    uplift_worker,
+    create_patch_revision: Callable,
+    monkeypatch: pytest.MonkeyPatch,
+    make_uplift_job_with_revisions: Callable,
+    mock_uplift_email_tasks,
+    hackbot_uplift_enabled,
+    apply_patch: Callable,
+    three_way_base_diff: str,
+    three_way_conflicting_diff: str,
+    three_way_patch: str,
+):
+    """A rebase conflict is handed to Hackbot with the rebase's conflicted tree."""
+    base_sha = setup_three_way_repo(
+        git_repo, apply_patch, three_way_base_diff, three_way_conflicting_diff
+    )
+
+    repo = repo_mc(SCMType.GIT, name="firefox-beta", approval_required=True)
+    uplift_worker.worker_instance.three_way_merge_enabled = True
+
+    revision = create_patch_revision(1, patch=three_way_patch)
+    revision.base_revision = base_sha
+    revision.save()
+
+    job = make_uplift_job_with_revisions(repo, user, [revision])
+    job.submission.resolve_conflicts_with_ai = True
+    job.submission.save()
+    mock_moz_phab_uplift(monkeypatch, uplift_worker, [8000])
+
+    start_resolution = mock.MagicMock(
+        return_value=hackbot.RunRef(
+            run_id=HACKBOT_RUN_ID, agent="uplift-resolve", status="pending"
+        )
+    )
+    monkeypatch.setattr(
+        hackbot.HackbotClient, "start_uplift_resolution", start_resolution
+    )
+    poll_task = mock.MagicMock()
+    monkeypatch.setattr(
+        "lando.api.legacy.workers.uplift_worker.poll_hackbot_resolution", poll_task
+    )
+
+    raised_conflicts = []
+    original_rebase_onto = GitSCM.rebase_onto
+
+    def spy_rebase_onto(scm: GitSCM, new_base: str, upstream: str):
+        try:
+            original_rebase_onto(scm, new_base, upstream)
+        except PatchConflict as exc:
+            raised_conflicts.append(exc)
+            raise
+
+    monkeypatch.setattr(GitSCM, "rebase_onto", spy_rebase_onto)
+
+    assert uplift_worker.run_job(job), (
+        "Handing a conflict to Hackbot should finish the worker's part of the job."
+    )
+
+    job.refresh_from_db()
+    assert job.status == JobStatus.WAITING, "The job should wait on Hackbot."
+    start_resolution.assert_called_once()
+    assert len(raised_conflicts) == 1, "The rebase should have raised one conflict."
+
+    resolution = job.hackbot_resolution
+    assert resolution.conflict_revision == revision, (
+        "The resolution should record which revision conflicted."
+    )
+    assert resolution.conflict_diff == raised_conflicts[0].conflict_diff, (
+        "The resolution should save the conflicted tree the rebase captured."
+    )
+    assert "+<<<<<<<" in resolution.conflict_diff, (
+        "The saved conflicted tree should hold the conflict markers."
+    )
+    poll_task.apply_async.assert_called_once_with(args=(resolution.id,))
 
 
 PATCH_ADDS_HG_DIRECTORY = r"""
