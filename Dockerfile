@@ -11,8 +11,12 @@ ENV PYTHONUNBUFFERED=1
 ENV PYTHONDONTWRITEBYTECODE=1
 
 # Install mercurial
-RUN apt-get update
-RUN apt-get install -y mercurial=7.0.1-2
+COPY sid.sources /etc/apt/sources.list.d/sid.sources
+COPY no-sid.pref /ept/apt/preferences.d/no-sid.pref
+RUN apt-get update && \
+  apt-get install -t sid -y \
+  mercurial=7.2.5-1 \
+  && rm -rf /var/lib/apt/lists/*
 
 # Copy Node.js and npm from the official node image.
 COPY --from=node /usr/local/bin/node /usr/local/bin/
