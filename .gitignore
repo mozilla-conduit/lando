@@ -6,6 +6,7 @@
 __pycache__
 env
 staticfiles
+src/lando/version/
 .test-use-suite
 .coverage*
 coverage.xml
