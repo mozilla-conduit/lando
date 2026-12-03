@@ -7,7 +7,7 @@ from django.core.exceptions import ValidationError
 from django.forms.widgets import RadioSelect
 
 from lando.api.legacy.uplift import is_uplift_resolution_enabled
-from lando.api.legacy.validation import parse_revision_ids
+from lando.api.legacy.validation import REVISION_ID_RE, parse_revision_ids
 from lando.main.models import Repo, Revision
 from lando.main.models.uplift import (
     UpliftAssessment,
@@ -234,3 +234,27 @@ class UserSettingsForm(forms.Form):
     )
     phabricator_api_key.widget.attrs.update({"class": "input"})
     reset_key = forms.BooleanField(required=False, label="Delete")
+
+
+class RevisionIDsField(forms.Field):
+    """A multi-value form field of revision IDs of the form `D<integer>`.
+
+    Reads repeated query parameters, e.g. `?revision_id=D1&revision_id=D2`.
+    """
+
+    widget = forms.MultipleHiddenInput
+
+    def validate(self, value: list[str]):
+        """Raise `ValidationError` unless each revision ID matches `REVISION_ID_RE`."""
+        super().validate(value)
+
+        invalid_revision_ids = [
+            revision_id
+            for revision_id in value
+            if not REVISION_ID_RE.match(revision_id)
+        ]
+        if invalid_revision_ids:
+            raise forms.ValidationError(
+                "Revision IDs must be of the form `D<integer>`: "
+                f"{invalid_revision_ids}."
+            )
