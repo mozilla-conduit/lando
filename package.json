@@ -17,17 +17,17 @@
         "so it is not actually excluded from production images."
     ],
     "devDependencies": {
-        "@types/node": "^24.12.3",
-        "@vitejs/plugin-vue": "^6.0.6",
-        "@vue/test-utils": "^2.4.10",
+        "@types/node": "^24.19.4",
+        "@vitejs/plugin-vue": "^6.0.11",
+        "@vue/test-utils": "^2.6.0",
         "@vue/tsconfig": "^0.9.1",
         "jquery": "^3.7.1",
         "jsdom": "^25.0.1",
-        "prettier": "^3.4.2",
+        "prettier": "^3.10.1",
         "typescript": "~6.0.2",
-        "vite": "^8.0.12",
-        "vitest": "^4.1.0",
-        "vue-tsc": "^3.2.8"
+        "vite": "^8.3.8",
+        "vitest": "^4.1.12",
+        "vue-tsc": "^3.3.14"
     },
     "scripts": {
         "postinstall": "echo 'Bulma and Dart Sass installed successfully'",
