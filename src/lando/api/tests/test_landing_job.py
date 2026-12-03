@@ -3,7 +3,7 @@ from unittest import mock
 
 import pytest
 
-from lando.main.models import JobStatus, LandingJob, Repo
+from lando.main.models import JobStatus, LandingBatch, LandingJob, Repo
 from lando.main.scm import SCMType
 
 
@@ -243,3 +243,68 @@ def test_landing_job_hides_unlanded_secure_revision_data(
 
         assert "error" not in response
         assert "revisions" not in response
+
+
+@pytest.mark.django_db
+def test__LandingBatch__relieve_jobs():
+    """A batch with mixed statuses only reverts SUBMITTED jobs back to CREATED."""
+    batch = LandingBatch.objects.create()
+    job1 = LandingJob.objects.create(status=JobStatus.LANDED, batch=batch)
+    job2 = LandingJob.objects.create(status=JobStatus.IN_PROGRESS, batch=batch)
+    job3 = LandingJob.objects.create(status=JobStatus.SUBMITTED, batch=batch)
+
+    batch.relieve_jobs()
+
+    job1.refresh_from_db()
+    job2.refresh_from_db()
+    job3.refresh_from_db()
+
+    assert job1.status == JobStatus.LANDED
+    assert job2.status == JobStatus.IN_PROGRESS
+    assert job3.status == JobStatus.CREATED
+
+    assert job1.batch == batch
+    assert job2.batch == batch
+    assert not job3.batch
+
+
+@pytest.mark.parametrize(
+    "job_status",
+    (
+        JobStatus.CREATED,
+        JobStatus.SUBMITTED,
+        JobStatus.IN_PROGRESS,
+        JobStatus.DEFERRED,
+        JobStatus.FAILED,
+        JobStatus.LANDED,
+        JobStatus.CANCELLED,
+        JobStatus.ABORTED,
+        JobStatus.WAITING,
+    ),
+)
+@pytest.mark.django_db
+def test__LandingBatch__relieve_jobs_all_same(job_status):
+    """For any job status except "SUBMITTED", jobs should remain the same.
+
+
+    SUBMITTED jobs get reverted back to CREATED, and their batch ID gets reset.
+    """
+    batch = LandingBatch.objects.create()
+    jobs = []
+    for i in range(3):
+        jobs.append(LandingJob.objects.create(status=job_status, batch=batch))
+
+    batch.relieve_jobs()
+
+    for job in jobs:
+        job.refresh_from_db()
+
+    if job_status != JobStatus.SUBMITTED:
+        for job in jobs:
+            assert job.status == job_status
+            assert job.batch == batch
+
+    if job_status == JobStatus.SUBMITTED:
+        for job in jobs:
+            assert job.status == JobStatus.CREATED
+            assert not job.batch
