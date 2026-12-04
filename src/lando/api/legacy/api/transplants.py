@@ -37,6 +37,7 @@ from lando.api.legacy.stacks import (
 from lando.api.legacy.transplants import (
     LandingAssessmentState,
     StackAssessment,
+    StackAssessmentState,
     build_stack_assessment_state,
     run_landing_checks,
 )
@@ -153,9 +154,6 @@ def dryrun(phab: PhabricatorClient, user: User, data: dict) -> dict[str, Any]:
         phab, list(nodes), fetched_revision=revision
     )
     stack = RevisionStack(set(stack_data.revisions.keys()), edges)
-    landing_assessment = LandingAssessmentState.from_landing_path(
-        landing_path, stack_data, user
-    )
     stack_state = build_stack_assessment_state(
         phab,
         supported_repos,
@@ -163,14 +161,25 @@ def dryrun(phab: PhabricatorClient, user: User, data: dict) -> dict[str, Any]:
         stack,
         relman_group_phid,
         data_policy_review_phid,
-        landing_assessment=landing_assessment,
     )
-    assessment = run_landing_checks(stack_state)
+    return dryrun_from_state(stack_state, user, data)
+
+
+@marker("transplants.dryrun_from_state")
+def dryrun_from_state(
+    stack_state: StackAssessmentState, user: User, data: dict
+) -> dict[str, Any]:
+    """Perform a dryrun of a landing using an already assessed stack."""
+    landing_path = _parse_transplant_request(data)["landing_path"]
+    landing_assessment = LandingAssessmentState.from_landing_path(
+        landing_path, stack_state.stack_data, user
+    )
+    assessment = run_landing_checks(stack_state.for_landing(landing_assessment))
 
     # NOTE: we should switch to returning the `StackAssessment` directly.
     result = assessment.to_dict()
     result["tick_tock"] = has_tick_tock_revision(
-        phab,
+        stack_state.phab,
         [revision for revision, _diff in landing_assessment.to_land],
         stack_state.secure_project_phid,
     )
