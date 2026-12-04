@@ -25,6 +25,8 @@ from lando.api.legacy.transplants import (
     blocker_try_task_config,
     blocker_uplift_approval,
     blocker_user_scm_level,
+    get_raw_diffs_by_id,
+    raw_diff_cache_key,
     run_landing_checks,
     warning_merge_conflict,
     warning_multiple_authors,
@@ -47,7 +49,11 @@ from lando.main.models.revision import Revision
 from lando.main.scm import SCMType
 from lando.main.support import LegacyAPIException
 from lando.utils.landing_checks import PreventDotGithubCheck
-from lando.utils.phabricator import PhabricatorRevisionStatus, ReviewerStatus
+from lando.utils.phabricator import (
+    PhabricatorClient,
+    PhabricatorRevisionStatus,
+    ReviewerStatus,
+)
 from lando.utils.tasks import admin_remove_phab_project
 
 
@@ -1848,6 +1854,35 @@ def test_unresolved_comment_stack(
     assert result["warnings"][0]["display"] == "Revision has unresolved comments.", (
         "the warning display should match warning_unresolved_comments"
     )
+
+
+def test_get_raw_diffs_by_id_only_requests_uncached_diffs(phabdouble, settings):
+    settings.CACHES = {
+        "default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}
+    }
+    cache.clear()
+
+    diffs = [phabdouble.diff() for _ in range(3)]
+    diff_ids = [diff["id"] for diff in diffs]
+    cache.set(raw_diff_cache_key(diff_ids[0]), "cached diff")
+
+    phab = phabdouble.get_phabricator_client()
+    with mock.patch.object(
+        PhabricatorClient, "call_conduit", wraps=PhabricatorClient.call_conduit
+    ) as mock_call_conduit:
+        raw_diffs = get_raw_diffs_by_id(phab, diff_ids)
+
+    assert sorted(
+        call.kwargs["diffID"] for call in mock_call_conduit.call_args_list
+    ) == sorted(diff_ids[1:]), "Only the uncached diffs should be requested."
+    assert raw_diffs[diff_ids[0]] == "cached diff"
+    assert set(raw_diffs) == set(diff_ids)
+    assert all(
+        cache.get(raw_diff_cache_key(diff_id)) == raw_diffs[diff_id]
+        for diff_id in diff_ids
+    ), "The fetched diffs should be cached."
+
+    cache.clear()
 
 
 @pytest.mark.django_db(transaction=True)

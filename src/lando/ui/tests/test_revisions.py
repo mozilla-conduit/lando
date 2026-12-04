@@ -205,3 +205,6 @@ def test_RevisionView_get_fetches_stack_once(
     assert conduit_methods.count("differential.diff.search") == 1, (
         "The stack's diffs should be fetched once for both the stack and the dryrun."
     )
+    assert conduit_methods.count("transaction.search") == len(revisions), (
+        "Inline comments should be fetched once for each revision in the stack."
+    )
