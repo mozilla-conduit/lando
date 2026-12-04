@@ -116,18 +116,23 @@ class LandingWorker(Worker):
             scm.for_push(job.requester_email),
             PushLogForRepo(repo, job.requester_email) as pushlog,
         ):
+            has_permanent_status = None
             try:
                 bug_ids, commit_id = self.apply_and_push(job, repo, scm, pushlog)
             except PermanentFailureException:
                 self.notify_user_of_landing_failure(job)
-                return True
+                has_permanent_status = True
             except TemporaryFailureException:
                 # An aborted job is in a final state, a deferred one is tried again.
-                return job.status == JobStatus.ABORTED
+                has_permanent_status = job.status == JobStatus.ABORTED
             except Exception as e:
                 logger.exception(e)
                 self.notify_user_of_landing_failure(job)
-                return True
+                has_permanent_status = True
+        if has_permanent_status is not None:
+            if has_permanent_status and job.batch:
+                job.batch.relieve_jobs()
+            return has_permanent_status
 
         job.set_landed_commit_ids()
         job.transition_status(JobAction.LAND, commit_id=commit_id)
