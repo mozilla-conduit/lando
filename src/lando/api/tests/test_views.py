@@ -1109,6 +1109,26 @@ def test__views__landing_job_pull_request_view__checks__prs(
 
 
 class TestLandingBatchAPIView:
+    @pytest.mark.django_db()
+    def test__LandingBatchAPIView__post__authentication(self, client):
+        """Ensure an unauthenticated user is unable to access the endpoint."""
+        response = client.post(
+            "/api/batch",
+            {},
+            content_type="application/json",
+        )
+        assert response.status_code == 401
+
+    @pytest.mark.django_db()
+    def test__LandingBatchAPIView__post__authorization(self, authenticated_client):
+        """Ensure an unauthorized user is unable to access the endpoint."""
+        response = authenticated_client.post(
+            "/api/batch",
+            {},
+            content_type="application/json",
+        )
+        assert response.status_code == 403
+
     @pytest.mark.parametrize(
         "input_data,expected_error",
         [
@@ -1129,10 +1149,15 @@ class TestLandingBatchAPIView:
     )
     @pytest.mark.django_db()
     def test__LandingBatchAPIView__post__validatiopn(
-        self, input_data, expected_error, client
+        self,
+        input_data,
+        expected_error,
+        authenticated_client,
+        authorize_user,
     ):
         """Test all validation pathways of input data."""
-        response = client.post(
+        authorize_user("add_landingbatch")
+        response = authenticated_client.post(
             "/api/batch",
             input_data,
             content_type="application/json",
@@ -1142,8 +1167,11 @@ class TestLandingBatchAPIView:
 
     @pytest.mark.parametrize("check", (1, 0))
     @pytest.mark.django_db()
-    def test__LandingBatchAPIView__post__happy_path(self, check, client):
+    def test__LandingBatchAPIView__post__happy_path(
+        self, check, authenticated_client, authorize_user
+    ):
         """Create two jobs, then submit them as a batch."""
+        authorize_user("add_landingbatch")
         job_1 = LandingJob.objects.create()
         job_2 = LandingJob.objects.create()
 
@@ -1166,7 +1194,7 @@ class TestLandingBatchAPIView:
 
         input_data = {"stacks": [["D1", "D2"], ["D4", "D5", "D6"]], "check": check}
 
-        response = client.post(
+        response = authenticated_client.post(
             "/api/batch",
             input_data,
             content_type="application/json",
@@ -1191,8 +1219,11 @@ class TestLandingBatchAPIView:
 
     @pytest.mark.parametrize("check", (1, 0))
     @pytest.mark.django_db()
-    def test__LandingBatchAPIView__post__missing_landing_job(self, check, client):
+    def test__LandingBatchAPIView__post__missing_landing_job(
+        self, check, authenticated_client, authorize_user
+    ):
         """Create one job, then try to submit two jobs as a batch."""
+        authorize_user("add_landingbatch")
         job_1 = LandingJob.objects.create()
 
         add_revisions_to_job(
@@ -1205,7 +1236,7 @@ class TestLandingBatchAPIView:
 
         input_data = {"stacks": [["D1", "D2"], ["D4", "D5", "D6"]], "check": check}
 
-        response = client.post(
+        response = authenticated_client.post(
             "/api/batch",
             input_data,
             content_type="application/json",
@@ -1220,8 +1251,11 @@ class TestLandingBatchAPIView:
 
     @pytest.mark.parametrize("check", (1, 0))
     @pytest.mark.django_db()
-    def test__LandingBatchAPIView__post__missing_revision(self, check, client):
+    def test__LandingBatchAPIView__post__missing_revision(
+        self, check, authenticated_client, authorize_user
+    ):
         """Try to submit a job with a revision mismatch."""
+        authorize_user("add_landingbatch")
         job_1 = LandingJob.objects.create()
 
         add_revisions_to_job(
@@ -1233,7 +1267,7 @@ class TestLandingBatchAPIView:
 
         input_data = {"stacks": [["D1", "D2"]], "check": check}
 
-        response = client.post(
+        response = authenticated_client.post(
             "/api/batch",
             input_data,
             content_type="application/json",
@@ -1248,8 +1282,11 @@ class TestLandingBatchAPIView:
 
     @pytest.mark.parametrize("check", (1, 0))
     @pytest.mark.django_db()
-    def test__LandingBatchAPIView__post__multiple_jobs(self, check, client):
+    def test__LandingBatchAPIView__post__multiple_jobs(
+        self, check, authenticated_client, authorize_user
+    ):
         """Try to submit an ambiguous job."""
+        authorize_user("add_landingbatch")
         job_1 = LandingJob.objects.create()
         job_2 = LandingJob.objects.create()
 
@@ -1267,7 +1304,7 @@ class TestLandingBatchAPIView:
 
         input_data = {"stacks": [["D1", "D2"]], "check": check}
 
-        response = client.post(
+        response = authenticated_client.post(
             "/api/batch",
             input_data,
             content_type="application/json",
@@ -1278,8 +1315,11 @@ class TestLandingBatchAPIView:
 
     @pytest.mark.parametrize("check", (1, 0))
     @pytest.mark.django_db()
-    def test__LandingBatchAPIView__post__job_has_wrong_status(self, check, client):
+    def test__LandingBatchAPIView__post__job_has_wrong_status(
+        self, check, authenticated_client, authorize_user
+    ):
         """Try to submit a job that is not in the correct status."""
+        authorize_user("add_landingbatch")
         job_1 = LandingJob.objects.create(status=JobStatus.SUBMITTED)
 
         revision = Revision.objects.create(revision_id=1)
@@ -1291,7 +1331,7 @@ class TestLandingBatchAPIView:
 
         input_data = {"stacks": [["D1", "D2"]], "check": check}
 
-        response = client.post(
+        response = authenticated_client.post(
             "/api/batch",
             input_data,
             content_type="application/json",
@@ -1305,8 +1345,9 @@ class TestLandingBatchAPIView:
         }
 
     @pytest.mark.django_db()
-    def test__LandingBatchAPIView__get(self, client):
+    def test__LandingBatchAPIView__get(self, authenticated_client, authorize_user):
         """Fetch batch data via the API after submitting some batch jobs."""
+        authorize_user("add_landingbatch")
         job_1 = LandingJob.objects.create()
         job_2 = LandingJob.objects.create()
 
@@ -1329,7 +1370,7 @@ class TestLandingBatchAPIView:
 
         input_data = {"stacks": [["D1", "D2"], ["D4", "D5", "D6"]], "check": 0}
 
-        response = client.post(
+        response = authenticated_client.post(
             "/api/batch",
             input_data,
             content_type="application/json",
@@ -1337,7 +1378,8 @@ class TestLandingBatchAPIView:
 
         batch_id = response.json()["batch_id"]
 
-        response = client.get(
+        authorize_user("view_landingbatch")
+        response = authenticated_client.get(
             f"/api/batch/{batch_id}",
         )
 
@@ -1355,9 +1397,26 @@ class TestLandingBatchAPIView:
         }
 
     @pytest.mark.django_db()
-    def test__LandingBatchAPIView__get_404(self, client):
+    def test__LandingBatchAPIView__get_404(self, authenticated_client, authorize_user):
         """Fetch a non-existed batch ID."""
-        response = client.get(
+        authorize_user("view_landingbatch")
+        response = authenticated_client.get(
             "/api/batch/1234",
         )
         assert response.status_code == 404
+
+    @pytest.mark.django_db()
+    def test__LandingBatchAPIView__get_unauthenticated(self, client):
+        """Fetch a batch without being authenticated."""
+        response = client.get(
+            "/api/batch/1234",
+        )
+        assert response.status_code == 401
+
+    @pytest.mark.django_db()
+    def test__LandingBatchAPIView__get_unauthorized(self, authenticated_client):
+        """Fetch a batch without proper authorization."""
+        response = authenticated_client.get(
+            "/api/batch/1234",
+        )
+        assert response.status_code == 403
