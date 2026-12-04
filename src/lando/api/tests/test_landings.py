@@ -16,6 +16,7 @@ from lando.api.legacy.workers.landing_worker import (
 from lando.conftest import FAILING_CHECK_TYPES
 from lando.main.models import (
     JobStatus,
+    LandingBatch,
     LandingJob,
     LandingStrategy,
     PermanentFailureException,
@@ -2178,3 +2179,78 @@ def test_record_landed_commit_ids_fails_on_count_mismatch(
     assert job.status == JobStatus.FAILED, (
         "A commit/revision count mismatch should fail the job."
     )
+
+
+@pytest.mark.django_db
+def test_batch_landing_job__relieve_jobs_not_called(
+    repo_mc,
+    mock_phab_trigger_repo_update_apply_async,
+    create_patch_revision,
+    make_landing_job,
+    get_landing_worker,
+    monkeypatch,
+):
+    """For a job in a temporary failed state, job.batch.relieve_jobs should not be called."""
+    repo = repo_mc(SCMType.GIT)
+
+    job_params = {
+        "status": JobStatus.IN_PROGRESS,
+        "requester_email": "test@example.com",
+        "target_repo": repo,
+        "attempts": 1,
+    }
+    job = make_landing_job(revisions=[create_patch_revision(1)], **job_params)
+    job.batch = LandingBatch.objects.create()
+
+    # Simulate a temporary failure.
+    repo.scm.push = mock.MagicMock(
+        side_effect=SCMInternalServerError("push failed", "500")
+    )
+
+    worker = get_landing_worker(SCMType.GIT)
+    assert not worker.run_job(job)
+    assert job.status == JobStatus.DEFERRED
+    mock_relieve_jobs = mock.MagicMock()
+    monkeypatch.setattr(
+        "lando.main.models.landing_job.LandingBatch.relieve_jobs", mock_relieve_jobs
+    )
+    assert mock_relieve_jobs.call_count == 0
+
+
+@pytest.mark.django_db
+def test_batch_landing_job__relieve_jobs_called(
+    monkeypatch: pytest.MonkeyPatch,
+    create_patch_revision,
+    make_landing_job,
+    caplog,
+    get_landing_worker,
+):
+    """For a job in a permanent failed state, job.batch.relieve_jobs should be called."""
+    job_params = {
+        "id": 1234,
+        "status": JobStatus.IN_PROGRESS,
+        "requester_email": "test@example.com",
+        "attempts": 1,
+    }
+    job = make_landing_job(
+        revisions=[create_patch_revision(1)],
+        **job_params,
+    )
+    job.batch = LandingBatch.objects.create()
+
+    exception_message = "Forcing exception when running checks"
+    mock_landing_checks_run = mock.MagicMock()
+    mock_landing_checks_run.side_effect = Exception(exception_message)
+    monkeypatch.setattr(
+        "lando.utils.landing_checks.LandingChecks.run", mock_landing_checks_run
+    )
+
+    worker = get_landing_worker(SCMType.GIT)
+    mock_relieve_jobs = mock.MagicMock()
+    monkeypatch.setattr(
+        "lando.main.models.landing_job.LandingBatch.relieve_jobs", mock_relieve_jobs
+    )
+
+    assert worker.run_job(job)
+    assert job.status == JobStatus.FAILED
+    assert mock_relieve_jobs.call_count == 1
