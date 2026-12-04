@@ -507,8 +507,15 @@ class PullRequestUpdateWebhook(View, PrivateRepoPermissionMixin):
 
 
 class LandingBatchAPIView(APIView):
+    def dispatch(self, request: WSGIRequest, *args, **kwargs) -> JsonResponse:
+        if not request.user.is_authenticated:
+            return JsonResponse({}, status=401)
+        return super().dispatch(request, *args, **kwargs)
+
     def get(self, request: WSGIRequest, batch_id: int, *args, **kwargs) -> JsonResponse:
         """Return a given batch's landing job statuses and list of revision IDs."""
+        if not request.user.has_perm("main.view_landingbatch"):
+            return JsonResponse({}, status=403)
         try:
             batch = LandingBatch.objects.get(pk=batch_id)
         except LandingBatch.DoesNotExist:
@@ -540,6 +547,8 @@ class LandingBatchAPIView(APIView):
         be submitted (i.e., perform a "dry run").
 
         """
+        if not request.user.has_perm("main.add_landingbatch"):
+            return JsonResponse({}, status=403)
 
         def stacks_validator(stacks: Any):  # noqa ANN401
             """Perform various validations on the stacks input."""
