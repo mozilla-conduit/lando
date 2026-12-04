@@ -35,6 +35,7 @@ from lando.api.legacy.stacks import (
 from lando.api.legacy.transplants import (
     LandingAssessmentState,
     StackAssessment,
+    StackAssessmentState,
     build_stack_assessment_state,
     run_landing_checks,
 )
@@ -148,6 +149,19 @@ def dryrun(phab: PhabricatorClient, user: User, data: dict) -> dict[str, Any]:
     assessment = run_landing_checks(stack_state)
 
     # NOTE: we should switch to returning the `StackAssessment` directly.
+    return assessment.to_dict()
+
+
+def dryrun_from_state(
+    stack_state: StackAssessmentState, user: User, data: dict
+) -> dict[str, Any]:
+    """Perform a dryrun of a landing using an already assessed stack."""
+    landing_path = _parse_transplant_request(data)["landing_path"]
+    landing_assessment = LandingAssessmentState.from_landing_path(
+        landing_path, stack_state.stack_data, user
+    )
+    assessment = run_landing_checks(stack_state.for_landing(landing_assessment))
+
     return assessment.to_dict()
 
 

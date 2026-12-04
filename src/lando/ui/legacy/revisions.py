@@ -538,7 +538,9 @@ class RevisionView(LandoView):
         lando_user = request.user
 
         # This is added for backwards compatibility.
-        stack = legacy_api.stacks.get(phab, revision_id)
+        stack, stack_state = legacy_api.stacks.get_with_assessment_state(
+            phab, revision_id
+        )
 
         form = TransplantRequestForm()
         errors = []
@@ -597,8 +599,8 @@ class RevisionView(LandoView):
             ]
             form.fields["landing_path"].initial = landing_path
 
-            dryrun = legacy_api.transplants.dryrun(
-                phab, lando_user, data={"landing_path": landing_path}
+            dryrun = legacy_api.transplants.dryrun_from_state(
+                stack_state, lando_user, data={"landing_path": landing_path}
             )
             form.fields["confirmation_token"].initial = dryrun["confirmation_token"]
             series = list(reversed(series))

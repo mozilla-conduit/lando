@@ -2,6 +2,7 @@
 Tests for the PhabricatorClient
 """
 
+import threading
 import unittest.mock as mock
 
 import pytest
@@ -9,7 +10,11 @@ import requests
 import requests_mock
 
 from lando.api.tests.utils import phab_url
-from lando.utils.phabricator import PhabricatorAPIException
+from lando.utils.phabricator import (
+    PhabricatorAPIException,
+    PhabricatorClient,
+    call_conduit_in_parallel,
+)
 
 pytestmark = pytest.mark.usefixtures("docker_env_vars")
 
@@ -120,3 +125,47 @@ def test_phabricator__call_conduit_collated(get_phab_client, monkeypatch, limit)
         assert len(test["data"]) == 200
         assert test["data"][:100] == first_batch
         assert test["data"][100:] == second_batch
+
+
+def test_call_conduit_in_parallel_runs_concurrently_in_order(get_phab_client):
+    phab = get_phab_client(api_key="api-key")
+    items = [1, 2, 3]
+    barrier = threading.Barrier(len(items), timeout=5)
+    clients = []
+
+    def fn(client: PhabricatorClient, item: int) -> int:
+        clients.append(client)
+        barrier.wait()
+        return item * 10
+
+    assert call_conduit_in_parallel(phab, fn, items) == [10, 20, 30], (
+        "Results should be returned in the same order as the items."
+    )
+    assert len({id(client) for client in clients}) == len(items), (
+        "Each worker thread should use its own client."
+    )
+    assert all(
+        client is not phab
+        and client.url_base == phab.url_base
+        and client.api_token == phab.api_token
+        for client in clients
+    ), "Worker clients should be copies of the given client."
+
+
+def test_call_conduit_in_parallel_single_item_uses_given_client(get_phab_client):
+    phab = get_phab_client(api_key="api-key")
+
+    assert call_conduit_in_parallel(phab, lambda client, item: client, [1]) == [phab]
+    assert call_conduit_in_parallel(phab, lambda client, item: client, []) == []
+
+
+def test_call_conduit_in_parallel_raises_errors(get_phab_client):
+    phab = get_phab_client(api_key="api-key")
+
+    def fn(client: PhabricatorClient, item: int) -> int:
+        if item == 2:
+            raise PhabricatorAPIException("failed")
+        return item
+
+    with pytest.raises(PhabricatorAPIException):
+        call_conduit_in_parallel(phab, fn, [1, 2, 3])

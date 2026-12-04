@@ -32,6 +32,7 @@ from lando.api.legacy.stacks import (
     request_extended_revision_data,
 )
 from lando.api.legacy.transplants import (
+    StackAssessmentState,
     build_stack_assessment_state,
     run_landing_checks,
 )
@@ -49,6 +50,18 @@ def get(phab: PhabricatorClient, revision_id: int) -> dict[str, Any]:
 
     Args:
         revision_id: (int) ID of the revision in 'D{number}' format
+    """
+    stack, _stack_state = get_with_assessment_state(phab, revision_id)
+    return stack
+
+
+def get_with_assessment_state(
+    phab: PhabricatorClient, revision_id: int
+) -> tuple[dict[str, Any], StackAssessmentState]:
+    """Get the stack a revision is part of, and the state used to assess it.
+
+    The state can be passed to `transplants.dryrun_from_state` to assess a
+    landing request without fetching the stack again.
     """
     revision = phab.call_conduit(
         "differential.revision.search",
@@ -225,4 +238,4 @@ def get(phab: PhabricatorClient, revision_id: int) -> dict[str, Any]:
         "landable_paths": landable,
         "uplift_repositories": uplift_repos,
         "stack": stack,
-    }
+    }, stack_state

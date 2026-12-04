@@ -4,7 +4,7 @@ import hashlib
 import json
 import logging
 from collections import namedtuple
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Self
 
 import networkx as nx
@@ -71,6 +71,7 @@ from lando.utils.phabricator import (
     PhabricatorClient,
     PhabricatorRevisionStatus,
     ReviewerStatus,
+    call_conduit_in_parallel,
 )
 
 logger = logging.getLogger(__name__)
@@ -153,6 +154,7 @@ class StackAssessmentState:
     testing_tag_project_phids: list[str]
     testing_policy_phid: str
     bugs_by_id: dict[int, dict] | None = None
+    revisions_with_unresolved_comments: set[str] = field(default_factory=set)
 
     # State required for assessing landing requests.
     landing_assessment: LandingAssessmentState | None = None
@@ -175,6 +177,7 @@ class StackAssessmentState:
         testing_tag_project_phids: list[str],
         testing_policy_phid: str,
         bugs_by_id: dict[int, dict] | None = None,
+        revisions_with_unresolved_comments: set[str] | None = None,
         landing_assessment: LandingAssessmentState | None = None,
     ) -> Self:
         """Build a `StackAssessmentState` from passed arguments.
@@ -216,6 +219,26 @@ class StackAssessmentState:
             testing_policy_phid=testing_policy_phid,
             landing_assessment=landing_assessment,
             bugs_by_id=bugs_by_id,
+            revisions_with_unresolved_comments=revisions_with_unresolved_comments
+            or set(),
+        )
+
+    def for_landing(self, landing_assessment: LandingAssessmentState) -> Self:
+        """Return a copy of this state for assessing the given landing request.
+
+        The copy reuses the data already fetched for the stack, but has fresh
+        copies of the stack graphs, since running the landing checks modifies them.
+        """
+        stack = RevisionStack(
+            set(self.stack.nodes),
+            {(child, parent) for parent, child in self.stack.edges},
+        )
+
+        return replace(
+            self,
+            stack=stack,
+            landable_stack=copy.deepcopy(stack),
+            landing_assessment=landing_assessment,
         )
 
     def assessment_blocking_pairs(self) -> set[str]:
@@ -622,10 +645,7 @@ def warning_wip_commit_message(
 def warning_unresolved_comments(
     revision: dict, diff: dict, stack_state: StackAssessmentState
 ) -> str | None:
-    if not all(
-        stack_state.phab.expect(inline, "fields", "isDone")
-        for inline in get_inline_comments(stack_state.phab, f"D{revision['id']}")
-    ):
+    if revision["phid"] in stack_state.revisions_with_unresolved_comments:
         return "Revision has unresolved comments."
 
 
@@ -1243,42 +1263,88 @@ def run_landing_checks(stack_state: StackAssessmentState) -> StackAssessment:
     return assessment
 
 
+def raw_diff_cache_key(diff_id: int) -> str:
+    return f"raw_diff_{diff_id}"
+
+
 def get_raw_diff_by_id(phab: PhabricatorClient, diff_id: int) -> str:
-    """Get a `differential.rawdiff` response for the given diff ID.
+    """Get a `differential.rawdiff` response for the given diff ID."""
+    return phab.call_conduit("differential.getrawdiff", diffID=diff_id)
 
-    Handles retrieving and setting responses from Phabricator in the cache.
+
+def get_raw_diffs_by_id(phab: PhabricatorClient, diff_ids: list[int]) -> dict[int, str]:
+    """Get `differential.rawdiff` responses for the given diff IDs, keyed by diff ID.
+
+    Diffs found in the cache are not requested again. The others are requested
+    from Phabricator concurrently, then cached.
     """
-    # Check for data in the cache.
-    cache_key = f"raw_diff_{diff_id}"
-    if cache.has_key(cache_key):
-        return cache.get(cache_key)
+    cached = cache.get_many([raw_diff_cache_key(diff_id) for diff_id in diff_ids])
+    raw_diffs = {
+        diff_id: cached[raw_diff_cache_key(diff_id)]
+        for diff_id in diff_ids
+        if raw_diff_cache_key(diff_id) in cached
+    }
 
-    # Request data from Phabricator and set in the cache.
-    raw_diff = phab.call_conduit("differential.getrawdiff", diffID=diff_id)
+    missing_diff_ids = [diff_id for diff_id in diff_ids if diff_id not in raw_diffs]
+    fetched = dict(
+        zip(
+            missing_diff_ids,
+            call_conduit_in_parallel(phab, get_raw_diff_by_id, missing_diff_ids),
+            strict=True,
+        )
+    )
+    if fetched:
+        cache.set_many(
+            {
+                raw_diff_cache_key(diff_id): raw_diff
+                for diff_id, raw_diff in fetched.items()
+            }
+        )
 
-    cache.set(cache_key, raw_diff)
-    return raw_diff
+    return raw_diffs | fetched
 
 
 def get_parsed_diffs(
     phab: PhabricatorClient, stack_data: RevisionData
 ) -> dict[int, dict]:
     """Return a mapping of diff PHID to `rs-parsepatch` parsed `diff --git` content."""
-    raw_diffs = {}
-
-    # Get the latest diffs for each revision.
-    latest_diffs = [
-        stack_data.diffs[phab.expect(revision, "fields", "diffPHID")]
+    latest_diff_ids = [
+        phab.expect(stack_data.diffs[phab.expect(revision, "fields", "diffPHID")], "id")
         for revision in stack_data.revisions.values()
     ]
 
-    for diff in latest_diffs:
-        diff_id = phab.expect(diff, "id")
-
-        raw_diffs[diff_id] = get_raw_diff_by_id(phab, diff_id)
+    raw_diffs = get_raw_diffs_by_id(phab, latest_diff_ids)
 
     return {
         diff_id: rs_parsepatch.get_diffs(diff) for diff_id, diff in raw_diffs.items()
+    }
+
+
+def revision_has_unresolved_comments(phab: PhabricatorClient, revision: dict) -> bool:
+    """Return `True` if the revision has inline comments that aren't marked done."""
+    return not all(
+        phab.expect(inline, "fields", "isDone")
+        for inline in get_inline_comments(phab, f"D{revision['id']}")
+    )
+
+
+def get_revisions_with_unresolved_comments(
+    phab: PhabricatorClient, stack_data: RevisionData
+) -> set[str]:
+    """Return the PHIDs of the revisions in the stack with unresolved comments.
+
+    Phabricator only returns the transactions of one revision per request, so the
+    requests for each revision are made concurrently.
+    """
+    revisions = list(stack_data.revisions.values())
+    unresolved = call_conduit_in_parallel(
+        phab, revision_has_unresolved_comments, revisions
+    )
+
+    return {
+        revision["phid"]
+        for revision, has_unresolved in zip(revisions, unresolved, strict=True)
+        if has_unresolved
     }
 
 
@@ -1355,6 +1421,10 @@ def build_stack_assessment_state(
 
     bugs_by_id = fetch_bugs_for_stack(stack_data, supported_repos)
 
+    revisions_with_unresolved_comments = get_revisions_with_unresolved_comments(
+        phab, stack_data
+    )
+
     stack_state = StackAssessmentState.from_assessment(
         phab=phab,
         stack_data=stack_data,
@@ -1371,6 +1441,7 @@ def build_stack_assessment_state(
         testing_tag_project_phids=testing_tag_project_phids,
         testing_policy_phid=testing_policy_phid,
         bugs_by_id=bugs_by_id,
+        revisions_with_unresolved_comments=revisions_with_unresolved_comments,
         landing_assessment=landing_assessment,
     )
     return stack_state
