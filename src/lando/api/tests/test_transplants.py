@@ -8,6 +8,7 @@ import requests
 from django.contrib.auth.models import Permission, User
 from django.core.cache import cache
 
+from lando.api.legacy import api as legacy_api
 from lando.api.legacy.api import transplants as legacy_api_transplants
 from lando.api.legacy.transplants import (
     RevisionWarning,
@@ -1847,6 +1848,61 @@ def test_unresolved_comment_stack(
     assert result["warnings"][0]["display"] == "Revision has unresolved comments.", (
         "the warning display should match warning_unresolved_comments"
     )
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("path_length", [1, 2, 3])
+def test_dryrun_from_state_matches_dryrun(
+    user,
+    phabdouble,
+    mocked_repo_config,
+    release_management_project,
+    needs_data_classification_project,
+    path_length,
+):
+    repo = phabdouble.repo()
+    reviewer = phabdouble.user(username="reviewer")
+
+    d1 = phabdouble.diff()
+    r1 = phabdouble.revision(diff=d1, repo=repo)
+    phabdouble.reviewer(r1, reviewer)
+
+    d2 = phabdouble.diff()
+    r2 = phabdouble.revision(diff=d2, repo=repo, depends_on=[r1])
+    phabdouble.transaction(
+        transaction_type="inline",
+        object=r2,
+        comments=["this is not done"],
+        fields={"isDone": False},
+    )
+
+    d3 = phabdouble.diff()
+    r3 = phabdouble.revision(
+        diff=d3, repo=phabdouble.repo(name="not-mozilla-central"), depends_on=[r2]
+    )
+    phabdouble.reviewer(r3, reviewer)
+
+    data = {
+        "landing_path": [
+            {"revision_id": f"D{r['id']}", "diff_id": d["id"]}
+            for r, d in [(r1, d1), (r2, d2), (r3, d3)][:path_length]
+        ]
+    }
+
+    phab = phabdouble.get_phabricator_client()
+    stack, stack_state = legacy_api.stacks.get_with_assessment_state(phab, r3["id"])
+    blocked_before = {
+        phid: list(attrs["blocked"]) for phid, attrs in stack["stack"].nodes.items()
+    }
+
+    result = legacy_api_transplants.dryrun_from_state(stack_state, user, data)
+
+    assert result == legacy_api_transplants.dryrun(phab, user, data), (
+        "Reusing the stack state should give the same assessment as a fresh dryrun."
+    )
+    assert {
+        phid: attrs["blocked"] for phid, attrs in stack["stack"].nodes.items()
+    } == blocked_before, "The dryrun should not modify the stack's blocked reasons."
 
 
 @pytest.mark.django_db

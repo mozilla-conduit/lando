@@ -4,7 +4,7 @@ import hashlib
 import json
 import logging
 from collections import namedtuple
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Callable, Self
 
 import networkx as nx
@@ -216,6 +216,24 @@ class StackAssessmentState:
             testing_policy_phid=testing_policy_phid,
             landing_assessment=landing_assessment,
             bugs_by_id=bugs_by_id,
+        )
+
+    def for_landing(self, landing_assessment: LandingAssessmentState) -> Self:
+        """Return a copy of this state for assessing the given landing request.
+
+        The copy reuses the data already fetched for the stack, but has fresh
+        copies of the stack graphs, since running the landing checks modifies them.
+        """
+        stack = RevisionStack(
+            set(self.stack.nodes),
+            {(child, parent) for parent, child in self.stack.edges},
+        )
+
+        return replace(
+            self,
+            stack=stack,
+            landable_stack=copy.deepcopy(stack),
+            landing_assessment=landing_assessment,
         )
 
     def assessment_blocking_pairs(self) -> set[str]:
