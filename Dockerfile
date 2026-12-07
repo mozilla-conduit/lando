@@ -12,7 +12,7 @@ ENV PYTHONDONTWRITEBYTECODE=1
 
 # Install mercurial
 RUN apt-get update
-RUN apt-get install -y mercurial=7.0.1-2
+RUN apt-get install -y mercurial=7.0.1-2+deb13u2
 
 # Copy Node.js and npm from the official node image.
 COPY --from=node /usr/local/bin/node /usr/local/bin/

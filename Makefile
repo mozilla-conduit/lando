@@ -2,6 +2,7 @@ SHELL := /bin/bash
 DOCKER := $(shell which docker)
 DOCKER_COMPOSE := ${DOCKER} compose
 ARGS_TESTS ?=
+ARGS_BUILD ?=
 ARGS_BENCH ?=
 
 # Targets like `format`, `migrations`, `upgrade-requirements` and `build-js`
@@ -53,7 +54,7 @@ bench: ## run benchmark tests
 
 .PHONY: build
 build: ## build the container images
-	${DOCKER_COMPOSE} build
+	${DOCKER_COMPOSE} build ${ARGS_BUILD}
 
 .PHONY: format
 format: ## run ruff and djLint on source code
