@@ -1,4 +1,6 @@
 {% set embedded = embedded|default(True) %}
+{% set show_error = show_error|default(True) %}
+{% set show_details = show_details|default(True) %}
 {% set has_revisions = job.revisions and job.revisions.exists() %}
 <div class="StackPage-timeline-item">
     <div class="StackPage-timeline-itemStatus">
@@ -13,13 +15,13 @@
                 <strong>Landing Job:</strong>
                 <a href="{{ url('jobs-page', args=[job.id]) }}">{{ job.id }}</a>
             </p>
-        {% elif has_revisions and job.is_pull_request_job %}
+        {% elif show_details and has_revisions and job.is_pull_request_job %}
             {% set top_revision = job.revisions[0] %}
             <p>
                 <strong>Pull request:</strong>
                 <a href="{{ url('pull-request', args=[job.target_repo.name, top_revision.pull_number]) }}">{{ job.target_repo.name }}#{{ top_revision.pull_number }}</a>
             </p>
-        {% elif has_revisions %}
+        {% elif show_details and has_revisions %}
             {% set top_revision = job.revisions[0] %}
             {% if top_revision.revision_id %}
                 <p>
@@ -28,7 +30,7 @@
                 </p>
             {% endif %}
         {% endif %}
-        {% if has_revisions and not job.is_pull_request_job %}
+        {% if show_details and has_revisions and not job.is_pull_request_job %}
             <p>
                 <strong>Revisions:</strong>
                 {% for i in job.serialized_landing_path -%}
@@ -51,7 +53,9 @@
                 resolution, which needs "Approve AI Change" in Phabricator before landing.
             </p>
         {% endif %}
-        {% include "partials/error-breakdown.html" %}
+        {% if show_error and show_details %}
+            {% include "partials/error-breakdown.html" %}
+        {% endif %}
         <div>
             {% if job.duration|default(None) %}
                 <p>
@@ -61,7 +65,7 @@
             <p>
                 <strong>Last update:</strong> <time data-timestamp="{{ job.updated_at }}">{{ job.updated_at }}</time>
             </p>
-            {% if job.status.lower() == "landed" and job.landed_commit_id %}
+            {% if show_details and job.status.lower() == "landed" and job.landed_commit_id %}
                 <p>
                     <strong>Result:</strong> {{ job.landed_commit_id|escape_html|linkify_transplant_details(job) |safe }} on {{ job.target_repo }}
                 </p>
@@ -80,7 +84,7 @@
                         {% if treestatus.reason %}({{ treestatus.reason }}){% endif %}
                     </p>
                 </div>
-            {% elif job.error and job.status != "WAITING" %}
+            {% elif show_error and show_details and job.error and job.status != "WAITING" %}
                 <div class="StackPage-timeline-item-error">
                     {% if job.error_breakdown %}
                         <div>

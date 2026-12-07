@@ -14,7 +14,14 @@ from lando.main.scm import SCMType
 from lando.treestatus.models import TreeStatus
 
 
+@pytest.fixture
+def visible_job_revisions(monkeypatch: pytest.MonkeyPatch):
+    """Let the user view every job's revisions, without a Phabricator double."""
+    monkeypatch.setattr("lando.ui.jobs.can_view_revisions", lambda phab, ids: True)
+
+
 @pytest.mark.django_db
+@pytest.mark.usefixtures("visible_job_revisions")
 def test_queued_landing_job_view(
     client: Client,
     repo_mc: Callable,
@@ -52,6 +59,7 @@ def test_queued_landing_job_view(
 
 
 @pytest.mark.django_db
+@pytest.mark.usefixtures("visible_job_revisions")
 def test_landed_landing_job_view(
     client: Client,
     repo_mc: Callable,
@@ -190,6 +198,7 @@ def test_landed_landing_job_view(
     ),
 )
 @pytest.mark.django_db
+@pytest.mark.usefixtures("visible_job_revisions")
 def test_error_landing_job_view(
     client: Client,
     repo_mc: Callable,
@@ -251,6 +260,7 @@ def _fetch_job_view(client, job: LandingJob) -> str:
 
 
 @pytest.mark.django_db
+@pytest.mark.usefixtures("visible_job_revisions")
 def test_landing_revision_redirect(
     client: Client,
     repo_mc: Callable,
@@ -299,6 +309,7 @@ def test_landing_no_revision_no_redirect(
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("is_phabricator", [False, True])
+@pytest.mark.usefixtures("visible_job_revisions")
 def test_landing_job_revision_links(
     client: Client,
     repo_mc: Callable,

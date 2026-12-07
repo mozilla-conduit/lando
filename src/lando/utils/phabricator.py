@@ -393,3 +393,21 @@ def get_phabricator_client(
             else settings.PHABRICATOR_UNPRIVILEGED_API_KEY
         )
     return PhabricatorClient(settings.PHABRICATOR_URL, api_key)
+
+
+def can_view_revisions(phab: PhabricatorClient, revision_ids: set[int]) -> bool:
+    """Return `True` if `phab`'s API key can view every revision in `revision_ids`."""
+    if not revision_ids:
+        return True
+
+    revisions = phab.call_conduit_collated(
+        "differential.revision.search",
+        constraints={"ids": sorted(revision_ids)},
+    )
+    visible_ids = {
+        PhabricatorClient.expect(revision, "id") for revision in revisions["data"]
+    }
+    hidden_ids = revision_ids - visible_ids
+    if hidden_ids:
+        logger.debug(f"Revisions {sorted(hidden_ids)} are not visible to the user.")
+    return not hidden_ids

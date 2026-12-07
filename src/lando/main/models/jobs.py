@@ -192,6 +192,17 @@ class BaseJob(BaseModel):
         """Human-readable representation of this job, for use in notifications."""
         return f"{self.type.lower()} job {self.id}"
 
+    def phabricator_revision_ids(self) -> set[int]:
+        """Return the IDs of every Phabricator revision this job references.
+
+        Subclasses without `unsorted_revisions` must override this method.
+        """
+        return {
+            revision.revision_id
+            for revision in self.unsorted_revisions.all()
+            if revision.revision_id is not None
+        }
+
     @contextmanager
     def processing(self):
         """Mutex-like context manager that manages job processing miscellany.
