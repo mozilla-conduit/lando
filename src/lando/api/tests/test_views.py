@@ -1128,7 +1128,7 @@ class TestLandingBatchAPIView:
         ],
     )
     @pytest.mark.django_db()
-    def test__LandingBatchAPIView__post__validatiopn(
+    def test__LandingBatchAPIView__post__stacks_field_validation(
         self, input_data, expected_error, client
     ):
         """Test all validation pathways of input data."""
@@ -1187,7 +1187,7 @@ class TestLandingBatchAPIView:
             assert job_1.status == JobStatus.SUBMITTED
             assert job_2.status == JobStatus.SUBMITTED
             assert job_1.priority == 1000
-            assert job_2.priority == 1001
+            assert job_2.priority == 999
 
     @pytest.mark.parametrize("check", (1, 0))
     @pytest.mark.django_db()

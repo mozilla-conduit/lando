@@ -514,24 +514,7 @@ class LandingBatchAPIView(APIView):
         except LandingBatch.DoesNotExist:
             raise Http404
 
-        landing_jobs = batch.landing_jobs.all()
-        data = {
-            "batch_id": batch.id,
-            "landing_jobs": [
-                {
-                    "id": job.id,
-                    "status": job.status,
-                    "revision_ids": [
-                        f"D{revision_id}"
-                        for revision_id in job.revisions.all().values_list(
-                            "revision_id", flat=True
-                        )
-                    ],
-                }
-                for job in landing_jobs
-            ],
-        }
-        return JsonResponse(data)
+        return JsonResponse(batch.to_dict())
 
     def post(self, request: WSGIRequest, *args, **kwargs) -> JsonResponse:
         """Given a list of stacks, submit their respective landing jobs.
@@ -610,6 +593,6 @@ class LandingBatchAPIView(APIView):
                 batch = LandingBatch.objects.create()
                 for i, job in enumerate(data["landing_jobs"]):
                     job.batch = batch
-                    job.priority = batch.PRIORITY_NAMESPACE + i
+                    job.priority = batch.PRIORITY_NAMESPACE - i
                     job.transition_status(JobAction.SUBMIT)
             return JsonResponse({"batch_id": batch.id})

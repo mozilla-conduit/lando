@@ -28,7 +28,26 @@ class LandingStrategy(models.TextChoices):
 class LandingBatch(BaseModel):
     # Minimum priority to start job at in a batch.
     PRIORITY_NAMESPACE = 1000
-    pass
+
+    def to_dict(self) -> dict[str, Any]:
+        landing_jobs = self.landing_jobs.all()
+        data = {
+            "batch_id": self.id,
+            "landing_jobs": [
+                {
+                    "id": job.id,
+                    "status": job.status,
+                    "revision_ids": [
+                        f"D{revision_id}"
+                        for revision_id in job.revisions.all().values_list(
+                            "revision_id", flat=True
+                        )
+                    ],
+                }
+                for job in landing_jobs
+            ],
+        }
+        return data
 
 
 class LandingJob(BaseJob):
