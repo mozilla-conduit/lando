@@ -132,3 +132,9 @@ section.hero {
 .hidden-content {
     display: none;
 }
+
+// Wrap long lines in raw error output so they stay on screen.
+.raw-error-output {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
