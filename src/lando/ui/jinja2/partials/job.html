@@ -90,9 +90,9 @@
                         <div>
                             <button type="button" class="is-light button toggle-content">Show raw error output</button>
                         </div>
-                        <pre class="hidden-content"><strong>Raw error output:</strong>{{ "\n" + job.error}}</pre>
+                        <pre class="hidden-content raw-error-output"><strong>Raw error output:</strong>{{ "\n" + job.error}}</pre>
                     {% else %}
-                        <pre><strong>Raw error output:</strong>{{ "\n" + job.error}}</pre>
+                        <pre class="raw-error-output"><strong>Raw error output:</strong>{{ "\n" + job.error}}</pre>
                     {% endif %}
                 </div>
             {% endif %}

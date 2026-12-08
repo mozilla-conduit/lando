@@ -16,7 +16,7 @@
          id="error-content-{{ job.id }}"
          data-toggle-id="error-{{ job.id }}">
         {% include "partials/error-breakdown.html" %}
-        <pre><strong>Raw error output:</strong>{{ "\n" + job.error }}</pre>
+        <pre class="raw-error-output"><strong>Raw error output:</strong>{{ "\n" + job.error }}</pre>
         <button type="button"
                 class="button is-small is-light uplift-toggle"
                 data-toggle-target="error-{{ job.id }}"
