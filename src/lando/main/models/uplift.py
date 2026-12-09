@@ -346,6 +346,16 @@ class UpliftJob(BaseJob):
         """Return and ordered list of revisions for this job."""
         return self.unsorted_revisions.all().order_by("revisionupliftjob__index")
 
+    def phabricator_revision_ids(self) -> set[int]:
+        """Return the IDs of every Phabricator revision this job references.
+
+        Includes the requested revisions and the uplift revisions created from them.
+        """
+        revision_ids = super().phabricator_revision_ids()
+        revision_ids.update(self.submission.requested_revision_ids)
+        revision_ids.update(self.created_revision_ids)
+        return revision_ids
+
     @property
     def hackbot_resolution(self) -> HackbotResolution | None:
         """Return the latest Hackbot resolution of this job's merge conflict, if any."""

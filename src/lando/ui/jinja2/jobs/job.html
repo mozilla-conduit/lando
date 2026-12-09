@@ -20,6 +20,8 @@
             {% for job in queue %}
                 {% if job.id != main_job.id %}
                     {% set embedded = True %}
+                    {% set show_error = False %}
+                    {% set show_details = True %}
                     {% include "partials/job.html" %}
                 {% endif %}
             {% endfor %}

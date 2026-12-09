@@ -44,10 +44,7 @@ class PhabricatorTokenAuthenticationBackend(BaseBackend):
         """Verify a Phabricator token and return the `user.whoami` data."""
         phab = PhabricatorClient(settings.PHABRICATOR_URL, phabricator_token)
 
-        if not phab.verify_api_token():
-            return None
-
-        return phab.call_conduit("user.whoami")
+        return phab.verify_api_token()
 
     @staticmethod
     def get_user_by_phid(token_phid: str) -> User | None:
@@ -344,13 +341,20 @@ class require_phabricator_api_key:
         return wrapped
 
 
+def user_can_view_repo(user: User, client: GitHubAPIClient) -> bool:
+    """Return `True` if `user` can view the repo behind `client`.
+
+    Private repos need `main.can_view_private_repos`. The permission is checked
+    first, so users who have it don't cost a GitHub API call.
+    """
+    return user.has_perm("main.can_view_private_repos") or not client.repo_is_private
+
+
 class PrivateRepoPermissionMixin:
     """Provide a helper method to check permissions for private repos."""
 
     @staticmethod
     def raise_404_if_needed(request: HttpResponse, client: GitHubAPIClient):
         """Check client repo and request user for correct permissions."""
-        if client.repo_is_private and not request.user.has_perm(
-            "main.can_view_private_repos"
-        ):
+        if not user_can_view_repo(request.user, client):
             raise Http404()

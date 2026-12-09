@@ -339,6 +339,7 @@ class GitSCM(AbstractSCM):
         except SCMException as exc:
             # Capture the conflict details before aborting discards the index.
             conflicts = self.collect_conflicts()
+            conflict_diff = self.conflicted_tree_diff() if conflicts else ""
 
             try:
                 self._git_run("rebase", "--abort", cwd=self.path)
@@ -352,6 +353,7 @@ class GitSCM(AbstractSCM):
                     f"Rebase onto {new_base} failed with conflicts in: {paths}\n\n"
                     f"{exc.out}",
                     conflicts=conflicts,
+                    conflict_diff=conflict_diff,
                 ) from exc
 
             raise exc

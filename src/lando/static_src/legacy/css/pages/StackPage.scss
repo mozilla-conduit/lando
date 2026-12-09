@@ -347,7 +347,7 @@ ul.StackPage-blockers {
 .StackPage-timeline {
     &-item {
         display: grid;
-        grid-template-columns: 150px auto;
+        grid-template-columns: 150px minmax(0, 1fr);
         margin-bottom: 20px;
         pre {
             background-color: #ffffff;

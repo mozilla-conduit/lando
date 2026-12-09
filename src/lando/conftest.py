@@ -389,6 +389,66 @@ Bug 123: modify line 4
     + THREE_WAY_TIP_DEPENDENT_DIFF
 )
 
+# A revision written on top of `THREE_WAY_PATCH`, so it carries its line 8 as
+# context. Its context also holds the original line 6, so it rejects 2-way on a
+# tip that changed line 6, but its line 9 edit is far enough away to merge 3-way.
+THREE_WAY_PATCH_DEPENDENT_DIFF = """\
+diff --git a/test.txt b/test.txt
+--- a/test.txt
++++ b/test.txt
+@@ -6,7 +6,7 @@
+ line6
+ line7
+ line8 modified by patch
+-line9
++line9 modified by the revision above
+ line10
+ line11
+ line12
+"""
+
+THREE_WAY_PATCH_DEPENDENT_PATCH = (
+    """\
+# HG changeset patch
+# User Test User <test@example.com>
+# Date 0 0
+#      Thu Jan 01 00:00:00 1970 +0000
+# Diff Start Line 7
+Bug 123: modify line 9
+"""
+    + THREE_WAY_PATCH_DEPENDENT_DIFF
+)
+
+# A revision written on top of `THREE_WAY_PATCH_DEPENDENT_PATCH`, editing its line 9
+# again. Its context holds that line 9 and the original line 6, so it only applies
+# where both revisions below it are applied and the tip's line 6 change is not.
+THREE_WAY_SECOND_DEPENDENT_DIFF = """\
+diff --git a/test.txt b/test.txt
+--- a/test.txt
++++ b/test.txt
+@@ -6,7 +6,7 @@
+ line6
+ line7
+ line8 modified by patch
+-line9 modified by the revision above
++line9 modified by the top revision
+ line10
+ line11
+ line12
+"""
+
+THREE_WAY_SECOND_DEPENDENT_PATCH = (
+    """\
+# HG changeset patch
+# User Test User <test@example.com>
+# Date 0 0
+#      Thu Jan 01 00:00:00 1970 +0000
+# Diff Start Line 7
+Bug 123: modify line 9 again
+"""
+    + THREE_WAY_SECOND_DEPENDENT_DIFF
+)
+
 # A tip commit creating a file, and a revision above the bottom editing it. At
 # the recorded base the file does not exist, which `git apply` reports as a
 # missing file, not as a failed hunk.
@@ -495,6 +555,18 @@ def three_way_conflicting_diff() -> str:
 def three_way_patch() -> str:
     """The landing change as an Hg-formatted patch."""
     return THREE_WAY_PATCH
+
+
+@pytest.fixture
+def three_way_patch_dependent_patch() -> str:
+    """A revision written on top of `three_way_patch`, editing line 9."""
+    return THREE_WAY_PATCH_DEPENDENT_PATCH
+
+
+@pytest.fixture
+def three_way_second_dependent_patch() -> str:
+    """A revision written on top of `three_way_patch_dependent_patch`."""
+    return THREE_WAY_SECOND_DEPENDENT_PATCH
 
 
 @pytest.fixture

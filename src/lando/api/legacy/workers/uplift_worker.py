@@ -4,6 +4,7 @@ import os
 import subprocess
 import tempfile
 import time
+from functools import partial
 from typing import Iterable
 
 import requests
@@ -213,47 +214,19 @@ class UpliftWorker(Worker):
         `UPLIFT_HACKBOT_ENABLED` is set, and fails the job otherwise. A conflict
         without a conflicted tree to compare the resolution with also fails the job.
         """
-
-        def cherry_pick_or_apply_patch(revision: Revision):
-            """Apply revision to the current branch.
-
-            Cherry-pick a commit to the tip of the target train,
-            or apply patches as fallback.
-            """
-            commit_id = revision.get_latest_landing_commit_id()
-
-            if commit_id and scm.commit_exists(commit_id):
-                logger.debug(f"Cherry-picking {revision} with commit_id: {commit_id}")
-                try:
-                    scm.cherry_pick_commit(commit_id)
-                    return
-                except NotImplementedError:
-                    logger.debug(
-                        "Cherry-pick not supported for this SCM type. "
-                        "Falling back to applying patch."
-                    )
-            else:
-                logger.debug(
-                    f"No landing commit found for {revision}. "
-                    f"Falling back to applying patch."
-                )
-
-            scm.apply_patch(
-                revision.diff,
-                revision.commit_message,
-                revision.author,
-                revision.timestamp,
-            )
-
         resolve_conflicts_with_ai = (
             job.submission.resolve_conflicts_with_ai and is_uplift_resolution_enabled()
         )
 
+        # Each revision's commit before it was rebased onto the train, which the
+        # next revision's diff may have been written against.
+        previous_unrebased_commit = None
+
         new_commits = []
         for uplift_revision in job.revisions.all():
             try:
-                self.handle_new_commit_failures(
-                    cherry_pick_or_apply_patch,
+                previous_unrebased_commit = self.handle_new_commit_failures(
+                    partial(self.apply_uplift_revision, scm, previous_unrebased_commit),
                     repo,
                     job,
                     scm,
@@ -285,6 +258,104 @@ class UpliftWorker(Worker):
             logger.debug(f"Created new commit {new_commit}")
 
         return new_commits
+
+    def apply_uplift_revision(
+        self, scm: GitSCM, previous_unrebased_commit: str | None, revision: Revision
+    ) -> str:
+        """Apply `revision` to the tip of the target train.
+
+        A revision that landed is cherry-picked from its landed commit. Any other
+        revision's diff is applied by `apply_revision_diff`. Returns the revision's
+        commit before it was rebased onto the train, for the next revision to use.
+        """
+        commit_id = revision.get_latest_landing_commit_id()
+
+        if commit_id and scm.commit_exists(commit_id):
+            logger.debug(f"Cherry-picking {revision} with commit_id: {commit_id}")
+            try:
+                scm.cherry_pick_commit(commit_id)
+                return commit_id
+            except NotImplementedError:
+                logger.debug(
+                    "Cherry-pick not supported for this SCM type. "
+                    "Falling back to applying patch."
+                )
+        else:
+            logger.debug(
+                f"No landing commit found for {revision}. "
+                f"Falling back to applying patch."
+            )
+
+        return self.apply_revision_diff(scm, previous_unrebased_commit, revision)
+
+    def apply_revision_diff(
+        self, scm: GitSCM, previous_unrebased_commit: str | None, revision: Revision
+    ) -> str:
+        """Apply `revision`'s diff at the first base it fits, then rebase onto the train.
+
+        When no base fits, the diff is applied 2-way at the tip. Returns the commit made
+        from the diff before it was rebased.
+        """
+        train_head = scm.head_ref()
+
+        for base in self.three_way_bases(scm, previous_unrebased_commit, revision):
+            logger.debug(f"Applying {revision} at base {base}.")
+            scm.reset_to_commit(base)
+            try:
+                self.apply_revision_patch(scm, revision)
+            except PatchConflict:
+                logger.warning(f"{revision} does not apply at {base}; trying the next.")
+                scm.reset_to_commit(train_head)
+                continue
+
+            unrebased_commit = scm.head_ref()
+            logger.debug(f"Rebasing {revision} from {base} onto {train_head}.")
+            scm.rebase_onto(train_head, base)
+            return unrebased_commit
+
+        logger.debug(f"Applying {revision} at the tip {train_head} (2-way).")
+        self.apply_revision_patch(scm, revision)
+        return scm.head_ref()
+
+    def three_way_bases(
+        self, scm: GitSCM, previous_unrebased_commit: str | None, revision: Revision
+    ) -> list[str]:
+        """Return the bases to try applying `revision`'s diff at, in order.
+
+        The order is the revision's `base_revision`, the previous revision's commit
+        before rebasing, then its `first_public_parent`.
+        Empty when the worker has the 3-way flow disabled or the SCM can't rebase.
+        """
+        if not self.worker_instance.three_way_merge_enabled:
+            logger.debug("3-way merge is disabled for this worker; applying at tip.")
+            return []
+
+        if not scm.supports_3way_apply:
+            logger.debug("SCM does not support 3-way apply; applying at tip.")
+            return []
+
+        candidates = [
+            revision.base_revision,
+            previous_unrebased_commit,
+            revision.first_public_parent,
+        ]
+        bases = []
+        for candidate in candidates:
+            if candidate and candidate not in bases and scm.commit_exists(candidate):
+                bases.append(candidate)
+
+        logger.debug(f"Bases to try for {revision}: {bases}.")
+        return bases
+
+    @staticmethod
+    def apply_revision_patch(scm: GitSCM, revision: Revision):
+        """Apply `revision`'s diff as a commit on the current checkout."""
+        scm.apply_patch(
+            revision.diff,
+            revision.commit_message,
+            revision.author,
+            revision.timestamp,
+        )
 
     def apply_hackbot_resolution(
         self, resolution: HackbotResolution, scm: GitSCM, base_revision: str

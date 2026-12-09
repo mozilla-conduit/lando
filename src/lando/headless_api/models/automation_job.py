@@ -41,6 +41,10 @@ class AutomationJob(BaseJob):
 
         return job_dict
 
+    def phabricator_revision_ids(self) -> set[int]:
+        """Return no revision IDs, as automation jobs don't use Phabricator revisions."""
+        return set()
+
     @property
     def status_url(self) -> str:
         return f"{settings.SITE_URL}/api/job/{self.id}"
