@@ -44,10 +44,7 @@ class PhabricatorTokenAuthenticationBackend(BaseBackend):
         """Verify a Phabricator token and return the `user.whoami` data."""
         phab = PhabricatorClient(settings.PHABRICATOR_URL, phabricator_token)
 
-        if not phab.verify_api_token():
-            return None
-
-        return phab.call_conduit("user.whoami")
+        return phab.verify_api_token()
 
     @staticmethod
     def get_user_by_phid(token_phid: str) -> User | None:
