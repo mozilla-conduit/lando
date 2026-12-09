@@ -156,10 +156,12 @@ urlpatterns += [
     path(
         "api/batch",
         LandingBatchAPIView.as_view(),
+        name="batch",
     ),
     path(
         "api/batch/<int:batch_id>",
         LandingBatchAPIView.as_view(),
+        name="batch",
     ),
 ]
 
