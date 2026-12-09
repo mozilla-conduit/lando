@@ -123,6 +123,7 @@ MIDDLEWARE = [
     "lando.middleware.PhabricatorTokenAuthenticationMiddleware",
     "lando.middleware.ResponseHeadersMiddleware",
     "lando.middleware.MaintenanceModeMiddleware",
+    "lando.middleware.APITokenAuthenticationMiddleware",
     "lando.middleware.PhabricatorExceptionsMiddleware",
     "lando.middleware.cProfileMiddleware",
     "auditlog.middleware.AuditlogMiddleware",
@@ -284,6 +285,7 @@ PHID_CACHE_TIMEOUT = 24 * 60 * 60
 AUTHENTICATION_BACKENDS = [
     "django.contrib.auth.backends.ModelBackend",
     "lando.main.auth.LandoOIDCAuthenticationBackend",
+    "lando.main.auth.APITokenAuthenticationBackend",
     "lando.main.auth.PhabricatorTokenAuthenticationBackend",
 ]
 
