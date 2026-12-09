@@ -515,6 +515,7 @@ class LandingBatchAPIView(APIView):
         permission_map = {
             "GET": "main.view_landingbatch",
             "POST": "main.add_landingbatch",
+            "DELETE": "main.delete_landingbatch",
         }
 
         if not request.user.has_perm(permission_map[request.method]):
@@ -524,6 +525,17 @@ class LandingBatchAPIView(APIView):
         return self.authorize_request(request) or super().dispatch(
             request, *args, **kwargs
         )
+
+    def delete(
+        self, request: WSGIRequest, batch_id: int, *args, **kwargs
+    ) -> JsonResponse:
+        """Move remaining jobs back to CREATED state in a given batch."""
+        try:
+            batch = LandingBatch.objects.get(pk=batch_id)
+        except LandingBatch.DoesNotExist:
+            raise Http404
+        unsubmitted_job_ids = batch.unsubmit_jobs()
+        return JsonResponse({"unsubmitted_job_ids": unsubmitted_job_ids}, status=200)
 
     def get(self, request: WSGIRequest, batch_id: int, *args, **kwargs) -> JsonResponse:
         """Return a given batch's landing job statuses and list of revision IDs."""
