@@ -8,6 +8,17 @@
         {{ blocker|escape_html|linkify_faq|safe }}
     </div>
 {% elif series %}
+    {% if dryrun.get("tick_tock") %}
+        <div class="notification is-success is-light StackPage-landingPreview-tickTock">
+            <label class="checkbox">
+                <input class="StackPage-landingPreview-hold"
+                       type="checkbox"
+                       name="hold"
+                       checked>
+                Queue for later landing by the security team. This can take up to 4 weeks.
+            </label>
+        </div>
+    {% endif %}
     {% if revisions_with_disallowed_authors %}
         <span class="has-text-danger">Commit Author must be changed before landing. This will only affect revisions with disallowed authors (
             {%- for _rev in revisions_with_disallowed_authors %}{{ _rev.id|linkify_phabricator_revision_ids|safe }}{{ " " if not loop.last else "" }}{% endfor -%}

@@ -1,6 +1,9 @@
+from unittest import mock
+
 import pytest
 
 from lando.main.models import Revision
+from lando.ui.legacy.forms import TransplantRequestForm
 from lando.ui.legacy.stacks import (
     Edge,
     draw_stack_graph,
@@ -182,3 +185,48 @@ def test_transplant_disallowed_author_requires_author_override(
         revision = Revision.objects.get(revision_id=r1["id"], diff_id=d1["id"])
         assert revision.patch_data["author_name"] == d1["authorName"]
         assert revision.patch_data["author_email"] == d1["authorEmail"]
+
+
+@pytest.mark.parametrize("tick_tock", [True, False])
+@pytest.mark.django_db(transaction=True)
+def test_stack_page_tick_tock_hold_checkbox(
+    tick_tock,
+    authenticated_client,
+    mocked_repo_config,
+    phabdouble,
+    release_management_project,
+    needs_data_classification_project,
+):
+    phabrepo = phabdouble.repo(name="mozilla-central")
+    d1 = phabdouble.diff()
+    r1 = phabdouble.revision(diff=d1, repo=phabrepo)
+    phabdouble.reviewer(r1, phabdouble.user(username="reviewer"))
+    dryrun = {
+        "confirmation_token": None,
+        "warnings": [],
+        "blocker": None,
+        "tick_tock": tick_tock,
+    }
+
+    with mock.patch(
+        "lando.api.legacy.api.transplants.dryrun", return_value=dryrun
+    ) as mock_dryrun:
+        response = authenticated_client.get(f"/D{r1['id']}/")
+
+    mock_dryrun.assert_called_once()
+    content = response.content.decode()
+    assert ("StackPage-landingPreview-hold" in content) == tick_tock, (
+        "The hold checkbox should only render for tick-tock landings."
+    )
+
+
+@pytest.mark.parametrize("data, expected", [({"hold": "on"}, True), ({}, False)])
+def test_transplant_form_hold(data, expected):
+    form = TransplantRequestForm(
+        {"landing_path": '[{"revision_id": "D1", "diff_id": 1}]', **data}
+    )
+
+    assert form.is_valid(), form.errors
+    assert form.cleaned_data["hold"] is expected, (
+        "The form should pass the hold checkbox through to the landing request."
+    )
