@@ -1420,3 +1420,68 @@ class TestLandingBatchAPIView:
             "/api/batch/1234",
         )
         assert response.status_code == 403
+
+    @pytest.mark.django_db()
+    def test__LandingBatchAPIView__delete__calls_unsubmit_jobs(
+        self, authenticated_client, authorize_user, monkeypatch
+    ):
+        """Ensure that the delete endpoint calls batch.unsubmit_jobs."""
+        authorize_user("add_landingbatch")
+        job_1 = LandingJob.objects.create()
+
+        add_revisions_to_job(
+            [
+                Revision.objects.create(revision_id=1),
+                Revision.objects.create(revision_id=2),
+            ],
+            job_1,
+        )
+
+        input_data = {"stacks": [["D1", "D2"]], "check": 0}
+
+        response = authenticated_client.post(
+            "/api/batch",
+            input_data,
+            content_type="application/json",
+        )
+
+        batch_id = response.json()["batch_id"]
+
+        mock_unsubmit_jobs = mock.MagicMock()
+        monkeypatch.setattr(
+            "lando.api.views.LandingBatch.unsubmit_jobs", mock_unsubmit_jobs
+        )
+        mock_unsubmit_jobs.return_value = [1, 2]
+
+        authorize_user("delete_landingbatch")
+        response = authenticated_client.delete(
+            f"/api/batch/{batch_id}",
+            content_type="application/json",
+        )
+
+        assert response.status_code == 200
+        assert response.json() == {"unsubmitted_job_ids": [1, 2]}
+        assert mock_unsubmit_jobs.call_count == 1
+
+    @pytest.mark.django_db()
+    def test__LandingBatchAPIView__delete__invalid_batch(
+        self, authenticated_client, authorize_user
+    ):
+        """Ensure that an invalid batch ID returns a 404."""
+        authorize_user("delete_landingbatch")
+        response = authenticated_client.delete(
+            "/api/batch/12345",
+            content_type="application/json",
+        )
+
+        assert response.status_code == 404
+
+    @pytest.mark.django_db()
+    def test__LandingBatchAPIView__delete__unauthorized(self, authenticated_client):
+        """Ensure that an unauthorized request returns a 403."""
+        response = authenticated_client.delete(
+            "/api/batch/12345",
+            content_type="application/json",
+        )
+
+        assert response.status_code == 403
