@@ -507,6 +507,24 @@ class PullRequestUpdateWebhook(View, PrivateRepoPermissionMixin):
 
 
 class LandingBatchAPIView(APIView):
+    def authorize_request(self, request: WSGIRequest) -> JsonResponse:
+        """Check user permissions and authorize the request accordingly."""
+        if not request.user.is_authenticated:
+            return JsonResponse({}, status=401)
+
+        permission_map = {
+            "GET": "main.view_landingbatch",
+            "POST": "main.add_landingbatch",
+        }
+
+        if not request.user.has_perm(permission_map[request.method]):
+            return JsonResponse({}, status=403)
+
+    def dispatch(self, request: WSGIRequest, *args, **kwargs) -> JsonResponse:
+        return self.authorize_request(request) or super().dispatch(
+            request, *args, **kwargs
+        )
+
     def get(self, request: WSGIRequest, batch_id: int, *args, **kwargs) -> JsonResponse:
         """Return a given batch's landing job statuses and list of revision IDs."""
         try:
