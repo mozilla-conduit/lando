@@ -29,7 +29,7 @@ class LandingBatch(BaseModel):
     # Minimum priority to start job at in a batch.
     PRIORITY_NAMESPACE = 1000
 
-    def unsubmit_jobs(self):
+    def unsubmit_jobs(self) -> list[int]:
         """UNSUBMIT any outstanding jobs that were not processed.
 
         Unsubmitted jobs are also dissociated from batch."""
@@ -37,9 +37,11 @@ class LandingBatch(BaseModel):
             remaining_landing_jobs = self.landing_jobs.filter(
                 status=JobStatus.SUBMITTED
             )
+            job_ids = list(remaining_landing_jobs.values_list("id", flat=True))
             for job in remaining_landing_jobs:
                 job.batch_id = None
                 job.transition_status(JobAction.UNSUBMIT)
+        return job_ids
 
     def to_dict(self) -> dict[str, Any]:
         landing_jobs = self.landing_jobs.all()

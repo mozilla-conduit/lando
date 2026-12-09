@@ -321,7 +321,8 @@ def test__LandingBatch__unsubmit_jobs():
     job2 = LandingJob.objects.create(status=JobStatus.IN_PROGRESS, batch=batch)
     job3 = LandingJob.objects.create(status=JobStatus.SUBMITTED, batch=batch)
 
-    batch.unsubmit_jobs()
+    result = batch.unsubmit_jobs()
+    assert result == [job3.pk]
 
     job1.refresh_from_db()
     job2.refresh_from_db()
