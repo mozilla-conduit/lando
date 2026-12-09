@@ -5,13 +5,13 @@ from pathlib import Path
 from typing import Any
 
 from django.conf import settings
-from django.db import models
+from django.db import models, transaction
 from django.db.models import Q, QuerySet
 from mots.config import FileConfig
 from mots.directory import Directory
 
 from lando.main.models.base import BaseModel
-from lando.main.models.jobs import BaseJob
+from lando.main.models.jobs import BaseJob, JobAction, JobStatus
 from lando.main.models.repo import Repo
 from lando.main.models.revision import Revision, RevisionLandingJob
 
@@ -28,6 +28,18 @@ class LandingStrategy(models.TextChoices):
 class LandingBatch(BaseModel):
     # Minimum priority to start job at in a batch.
     PRIORITY_NAMESPACE = 1000
+
+    def unsubmit_jobs(self):
+        """UNSUBMIT any outstanding jobs that were not processed.
+
+        Unsubmitted jobs are also dissociated from batch."""
+        with transaction.atomic():
+            remaining_landing_jobs = self.landing_jobs.filter(
+                status=JobStatus.SUBMITTED
+            )
+            for job in remaining_landing_jobs:
+                job.batch_id = None
+                job.transition_status(JobAction.UNSUBMIT)
 
     def to_dict(self) -> dict[str, Any]:
         landing_jobs = self.landing_jobs.all()
