@@ -11,6 +11,7 @@ from lando.main.models import (
     Repo,
 )
 from lando.main.scm import SCMType
+from lando.utils.phabricator import PhabricatorClient
 
 
 @pytest.fixture
@@ -167,3 +168,43 @@ def test_RevisionView_get_from_middle_revision(
 
     assert len(jobs) == 1
     assert jobs[0].id == t.id
+
+
+@pytest.mark.django_db(transaction=True)
+def test_RevisionView_get_fetches_stack_once(
+    authenticated_client: Client,
+    needs_data_classification_project: dict[str, Any],
+    mocked_repo_config: mock.Mock,
+    release_management_project,
+    phabdouble: PhabricatorDouble,
+):
+    phab_repo = phabdouble.repo()
+    reviewer = phabdouble.user(username="reviewer")
+
+    revisions = []
+    for _ in range(3):
+        revision = phabdouble.revision(
+            diff=phabdouble.diff(),
+            repo=phab_repo,
+            depends_on=revisions[-1:],
+        )
+        phabdouble.reviewer(revision, reviewer)
+        revisions.append(revision)
+
+    with mock.patch.object(
+        PhabricatorClient,
+        "call_conduit",
+        wraps=PhabricatorClient.call_conduit,
+    ) as mock_call_conduit:
+        context_data = authenticated_client.get(
+            f"/D{revisions[-1]['id']}/"
+        ).context_data
+
+    assert context_data["dryrun"] is not None, "The landing dryrun should have run."
+    conduit_methods = [call.args[0] for call in mock_call_conduit.call_args_list]
+    assert conduit_methods.count("differential.diff.search") == 1, (
+        "The stack's diffs should be fetched once for both the stack and the dryrun."
+    )
+    assert conduit_methods.count("transaction.search") == len(revisions), (
+        "Inline comments should be fetched once for each revision in the stack."
+    )
