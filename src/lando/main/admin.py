@@ -167,7 +167,7 @@ class JobAdmin(admin.ModelAdmin):
         "requester_email",
         "duration_seconds",
     )
-    list_filter = ("target_repo__name", "created_at")
+    list_filter = ("target_repo__name", "created_at", "tag")
     readonly_fields = (
         "attempts",
         "duration_seconds",
@@ -193,6 +193,7 @@ class LandingJobAdmin(JobAdmin):
         "is_pull_request_job",
         "target_repo__name",
         "landing_strategy",
+        "tag",
         "created_at",
         "requester_email",
         "duration_seconds",
@@ -200,6 +201,7 @@ class LandingJobAdmin(JobAdmin):
     inlines = (RevisionLandingJobInline,)
     fields = (
         "status",
+        "tag",
         "attempts",
         "duration_seconds",
         "error",
@@ -277,6 +279,7 @@ class UpliftJobAdmin(JobAdmin):
         "revisions_summary",
         "status",
         "used_hackbot",
+        "tag",
         "target_repo__name",
         "submission_user",
         "created_at",
@@ -286,12 +289,14 @@ class UpliftJobAdmin(JobAdmin):
     list_filter = (
         "status",
         UsedHackbotFilter,
+        "tag",
         "target_repo__name",
         "submission__requested_by",
     )
     inlines = (RevisionUpliftJobInline,)
     fields = (
         "status",
+        "tag",
         "attempts",
         "duration_seconds",
         "error",
