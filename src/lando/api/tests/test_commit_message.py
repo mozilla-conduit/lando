@@ -205,6 +205,23 @@ def test_relman_reviews_become_approvals():
     )
 
 
+def test_group_reviewers_keep_hash_prefix():
+    commit_message = format_commit_message(
+        "A title r?#some-group,someone",
+        1,
+        ["#some-group", "someone"],
+        [],
+        "A summary.",
+        "http://phabricator.test/D123",
+    )
+
+    assert commit_message == (
+        "Bug 1 - A title r=#some-group,someone",
+        "Bug 1 - A title r=#some-group,someone\n\n"
+        "A summary.\n\nDifferential Revision: http://phabricator.test/D123",
+    )
+
+
 def test_bug_list_to_commit_string():
     assert bug_list_to_commit_string([]) == "No bug", (
         "Empty input should return `No bug`"

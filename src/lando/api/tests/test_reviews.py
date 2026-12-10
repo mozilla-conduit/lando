@@ -88,6 +88,32 @@ def test_sec_approval_is_filtered_from_commit_message_reviewer_list(
     )
     assert user["userName"] in filtered_reviewers
     assert sec_approval_project["name"] not in filtered_reviewers
+    assert f"#{sec_approval_project['name']}" not in filtered_reviewers
+
+
+def test_group_reviewers_have_hash_prefix_in_commit_message_reviewer_list(
+    app, phabdouble, sec_approval_project
+):
+    revision = phabdouble.revision()
+    user = phabdouble.user(username="normal_reviewer")
+    group = phabdouble.project("some-group-reviewers")
+    phabdouble.reviewer(revision, user)
+    phabdouble.reviewer(revision, group)
+
+    revision = phabdouble.api_object_for(
+        revision, attachments={"reviewers": True, "reviewers-extra": True}
+    )
+    reviewers = get_collated_reviewers(revision)
+
+    involved_phids = reviewers.keys()
+    phab = phabdouble.get_phabricator_client()
+    users = user_search(phab, involved_phids)
+    projects = project_search(phab, involved_phids)
+
+    accepted_reviewers = reviewers_for_commit_message(
+        reviewers, users, projects, sec_approval_project["phid"]
+    )
+    assert sorted(accepted_reviewers) == ["#some-group-reviewers", "normal_reviewer"]
 
 
 def test_approvals_for_commit_message(
@@ -131,6 +157,6 @@ def test_approvals_for_commit_message(
     assert user["userName"] not in accepted_reviewers, (
         "RelMan review should be filtered from regular reviewers."
     )
-    assert release_management_project["name"] not in accepted_reviewers, (
+    assert accepted_reviewers == [], (
         "`release-managers` project should be filtered from `accepted_reviewers`."
     )
