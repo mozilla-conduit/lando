@@ -42,7 +42,13 @@
                                 {% endif %}
                             </td>
                             <td class="StackPage-revision-graph">
-                                <div class="StackPage-revision-graph-container">{% include "stack/partials/graph-drawing.html" %}</div>
+                                <div class="StackPage-revision-graph-container">
+                                    {# A single revision has nothing to connect, and its lone dot
+                                       reads as an error marker. #}
+                                    {% if rows|length > 1 %}
+                                        {% include "stack/partials/graph-drawing.html" %}
+                                    {% endif %}
+                                </div>
                             </td>
                             <td class="StackPage-revision-bug">
                                 {% if revision["bug_id"] is not none %}

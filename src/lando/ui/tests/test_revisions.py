@@ -167,3 +167,31 @@ def test_RevisionView_get_from_middle_revision(
 
     assert len(jobs) == 1
     assert jobs[0].id == t.id
+
+
+@pytest.mark.parametrize("stack_size,graphs", [(1, 0), (2, 2)])
+@pytest.mark.django_db(transaction=True)
+def test_RevisionView_graph_only_drawn_for_multiple_revisions(
+    authenticated_client: Client,
+    needs_data_classification_project: dict[str, Any],
+    mocked_repo_config: mock.Mock,
+    release_management_project,
+    phabdouble: PhabricatorDouble,
+    stack_size: int,
+    graphs: int,
+):
+    phab_repo = phabdouble.repo()
+
+    revisions = []
+    for _ in range(stack_size):
+        revisions.append(
+            phabdouble.revision(
+                diff=phabdouble.diff(), repo=phab_repo, depends_on=revisions[-1:]
+            )
+        )
+
+    response = authenticated_client.get(f"/D{revisions[0]['id']}/")
+
+    assert response.text.count('<svg class="GraphDrawing"') == graphs, (
+        "The stack graph should only be drawn when it connects revisions."
+    )
