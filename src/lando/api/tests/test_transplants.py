@@ -40,6 +40,7 @@ from lando.main.models import (
     DiffWarning,
     DiffWarningGroup,
     JobStatus,
+    JobTag,
     LandingJob,
     Repo,
 )
@@ -873,8 +874,12 @@ def test_integrated_transplant_tick_tock_hold(
 
     result, status_code = legacy_api_transplants.post(phab, user, request)
     assert status_code == 202, "The landing request should be accepted."
-    assert LandingJob.objects.get(pk=result["id"]).status == expected_status, (
+    job = LandingJob.objects.get(pk=result["id"])
+    assert job.status == expected_status, (
         f"The landing job should be {expected_status}."
+    )
+    assert job.tag == (JobTag.TICK_TOCK if hold else ""), (
+        "Only held landing jobs should be tagged tick-tock."
     )
 
     with pytest.raises(LegacyAPIException):

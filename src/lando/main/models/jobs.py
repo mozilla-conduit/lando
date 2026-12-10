@@ -102,6 +102,12 @@ class JobStatus(models.TextChoices):
         return [cls.FAILED, cls.LANDED, cls.CANCELLED, cls.ABORTED]
 
 
+class JobTag(models.TextChoices):
+    """Tags used to categorise jobs, e.g. for filtering in the admin."""
+
+    TICK_TOCK = "TICK_TOCK", gettext_lazy("Tick-tock")
+
+
 @enum.unique
 class JobAction(enum.Enum):
     """Various actions that can be applied to a LandingJob.
@@ -166,6 +172,8 @@ class BaseJob(BaseModel):
         default=JobStatus.CREATED,
         db_index=True,
     )
+    tag = models.CharField(max_length=32, choices=JobTag, blank=True, default="")
+
     # Text describing errors when status != LANDED.
     error = models.TextField(default="", blank=True)
 

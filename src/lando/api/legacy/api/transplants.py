@@ -45,6 +45,7 @@ from lando.api.legacy.validation import (
 from lando.main.models import (
     SHIPPING,
     JobStatus,
+    JobTag,
     LandingJob,
     Repo,
     add_revisions_to_job,
@@ -398,7 +399,9 @@ def post(phab: PhabricatorClient, user: User, data: dict) -> tuple[dict[str, int
 
     # Submit landing job.
     # Held jobs are landed later by the security team, so they stay CREATED.
-    if not hold:
+    if hold:
+        job.tag = JobTag.TICK_TOCK
+    else:
         job.status = JobStatus.SUBMITTED
     job.set_landed_revision_diffs()
     job.save()
