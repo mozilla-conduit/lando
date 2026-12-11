@@ -297,6 +297,7 @@ class RevertAction(Schema):
     commit: Annotated[
         str, Field(min_length=40, max_length=40, pattern=r"^[0-9a-fA-F]{40}$")
     ]
+    reason: Annotated[str, Field(min_length=1, pattern=r"^[^\r\n]+$")] | None = None
 
     def process(
         self, job: AutomationJob, repo: Repo, scm: AbstractSCM, index: int
@@ -307,7 +308,9 @@ class RevertAction(Schema):
         )
         try:
             scm.revert_commit(
-                self.commit, max_age=datetime.timedelta(hours=max_age_hours)
+                self.commit,
+                max_age=datetime.timedelta(hours=max_age_hours),
+                reason=self.reason,
             )
         except PatchConflict as exc:
             raise AutomationActionException(

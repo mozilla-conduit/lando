@@ -92,13 +92,19 @@ def post_repo_actions(client, repo_name, token, operation):
 )
 def test_revert_authorized(client, revert_setup, allowed_repos):
     token = revert_setup("firefox-autoland", allowed_repos=allowed_repos)
-    actions = [revert_action(), revert_action(commit="b" * 40)]
+    actions = [
+        revert_action(reason="for causing failures"),
+        revert_action(commit="b" * 40),
+    ]
     response = post_repo_actions(
         client, "firefox-autoland", token, {"actions": actions}
     )
     assert response.status_code == 202, response.content
     job = AutomationJob.objects.get()
-    assert [action.data for action in job.actions.order_by("order")] == actions
+    assert [action.data for action in job.actions.order_by("order")] == [
+        actions[0],
+        {**actions[1], "reason": None},
+    ]
     job_response = client.get(
         f"/api/job/{job.id}", headers={"Authorization": f"Bearer {token}"}
     )
