@@ -14,6 +14,7 @@ from typing import (
 import networkx as nx
 from django.db import transaction
 
+from lando.api.legacy.commit_message import replace_reviewers
 from lando.api.legacy.stacks import (
     RevisionStack,
     build_stack_graph,
@@ -21,6 +22,7 @@ from lando.api.legacy.stacks import (
     get_revisions_by_id,
 )
 from lando.main.models import Revision
+from lando.main.models.configuration import ConfigurationKey, ConfigurationVariable
 from lando.utils.github import PullRequest
 from lando.utils.phabricator import (
     PhabricatorClient,
@@ -581,13 +583,7 @@ def ensure_revision_from_github(pull_request: PullRequest) -> Revision:
     )
 
     diff = pull_request.diff
-    author_name, author_email = pull_request.author
-    patch_data = {
-        "author_name": author_name or "",
-        "author_email": author_email or "",
-        "commit_message": pull_request.commit_message or "",
-        "timestamp": str(int(datetime.now().timestamp())),
-    }
+    patch_data = build_patch_data_from_pull_request(pull_request)
 
     # `commit_id` stays unset: it records the landed commit, which an unlanded
     # pull request does not have yet.
@@ -607,6 +603,30 @@ def ensure_revision_from_github(pull_request: PullRequest) -> Revision:
         pull_request.head_sha,
     )
     return revision
+
+
+def build_patch_data_from_pull_request(pull_request: PullRequest) -> dict[str, str]:
+    """Build the `patch_data` of a `Revision` from a GitHub pull request.
+
+    Approved reviewers are added to the commit message with `replace_reviewers`.
+    """
+    
+    author_name, author_email = pull_request.author
+    reviewer_map = ConfigurationVariable.get(ConfigurationKey.GITHUB_REVIEWERS_MAP, {})
+    reviews_summary = pull_request.reviews_summary
+    reviewers = [
+        reviewer_map.get(u, u)
+        for u in reviews_summary
+        if reviews_summary.get(u) == pull_request.Review.APPROVED
+    ]
+    approvals = []
+    commit_message = replace_reviewers(pull_request.commit_message, reviewers, approvals)
+    return {
+        "author_name": author_name or "",
+        "author_email": author_email or "",
+        "commit_message": commit_message,
+        "timestamp": str(int(datetime.now().timestamp())),
+    }
 
 
 def ensure_revisions_from_phabricator(

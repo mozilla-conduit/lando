@@ -549,6 +549,7 @@ def test_ensure_revision_from_github_creates_from_github(
 ):
     """With no local `Revision`, one is seeded from the GitHub diff."""
     mock_pr = mock_github_pull_request(number=1, title="title")
+    mock_pr.reviews_summary = {"reviewer": mock_pr.Review.APPROVED}
     diff_property = set_mock_pull_request_diff(mock_pr, github_pr_diff)
 
     revision = ensure_revision_from_github(mock_pr)
@@ -571,8 +572,8 @@ def test_ensure_revision_from_github_creates_from_github(
     assert revision.patch_data["author_email"] == author_email, (
         "`author_email` should come from the pull request author."
     )
-    assert revision.patch_data["commit_message"] == mock_pr.commit_message, (
-        "`commit_message` should come from the pull request."
+    assert revision.patch_data["commit_message"] == mock_pr.commit_message + " r=reviewer", (
+        "`commit_message` should have `r=` added for the approving reviewer."
     )
     assert github_pr_diff in revision.patch, (
         "The patch should contain the diff fetched from GitHub."
