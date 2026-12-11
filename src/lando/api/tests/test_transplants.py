@@ -9,6 +9,7 @@ from django.contrib.auth.models import Permission, User
 from django.core.cache import cache
 
 from lando.api.legacy.api import transplants as legacy_api_transplants
+from lando.api.legacy.projects import TICK_TOCK_PROJ_SLUG
 from lando.api.legacy.transplants import (
     RevisionWarning,
     StackAssessment,
@@ -73,7 +74,12 @@ def test_dryrun_no_warnings_or_blockers(
         },
     )
 
-    expected_json = {"confirmation_token": None, "warnings": [], "blocker": None}
+    expected_json = {
+        "confirmation_token": None,
+        "warnings": [],
+        "blocker": None,
+        "tick_tock": False,
+    }
     assert result == expected_json
 
 
@@ -186,8 +192,10 @@ def test_dryrun_open_parent(
     )
 
 
+@pytest.mark.parametrize("status", [JobStatus.SUBMITTED, JobStatus.CREATED])
 @pytest.mark.django_db(transaction=True)
 def test_dryrun_in_progress_transplant_blocks(
+    status,
     user,
     phabdouble,
     make_landing_job,
@@ -215,7 +223,7 @@ def test_dryrun_in_progress_transplant_blocks(
     # block attempts to land r1.
     make_landing_job(
         landing_path=[(r1["id"], d1["id"])],
-        status=JobStatus.SUBMITTED,
+        status=status,
     )
 
     phabdouble.reviewer(r1, phabdouble.user(username="reviewer"))
@@ -804,6 +812,76 @@ def test_integrated_transplant_simple_stack_saves_data_in_db(
     assert job.status == JobStatus.SUBMITTED
     assert job.landed_phabricator_revisions == {1: 1, 2: 2, 3: 3}
     assert job.priority == 0, "Incorrect job priority"
+
+
+@pytest.mark.parametrize(
+    "secure, tick_tock, hold, expected_status",
+    [
+        pytest.param(True, True, True, JobStatus.CREATED, id="held"),
+        pytest.param(True, True, False, JobStatus.SUBMITTED, id="not-held"),
+        pytest.param(False, True, True, None, id="tick-tock-only-rejected"),
+        pytest.param(True, False, True, None, id="secure-only-rejected"),
+    ],
+)
+@pytest.mark.django_db(transaction=True)
+def test_integrated_transplant_tick_tock_hold(
+    secure,
+    tick_tock,
+    hold,
+    expected_status,
+    secure_project,
+    app,
+    user,
+    phabdouble,
+    release_management_project,
+    needs_data_classification_project,
+    register_codefreeze_uri,
+    mocked_repo_config,
+):
+    projects = []
+    if secure:
+        projects.append(secure_project)
+    if tick_tock:
+        projects.append(phabdouble.project(TICK_TOCK_PROJ_SLUG))
+    phabrepo = phabdouble.repo(name="firefox")
+    reviewer = phabdouble.user(username="reviewer")
+
+    d1 = phabdouble.diff()
+    r1 = phabdouble.revision(diff=d1, repo=phabrepo, projects=projects)
+    phabdouble.reviewer(r1, reviewer)
+    landing_path = [{"revision_id": "D{}".format(r1["id"]), "diff_id": d1["id"]}]
+    phab = phabdouble.get_phabricator_client()
+
+    dryrun = legacy_api_transplants.dryrun(phab, user, {"landing_path": landing_path})
+    assert dryrun["tick_tock"] == (secure and tick_tock), (
+        "Dryrun should only report tick-tock for secure revisions with the tag."
+    )
+    request = {
+        "landing_path": landing_path,
+        "confirmation_token": dryrun["confirmation_token"],
+        "hold": hold,
+    }
+
+    if expected_status is None:
+        with pytest.raises(LegacyAPIException) as exc_info:
+            legacy_api_transplants.post(phab, user, request)
+        assert exc_info.value.status == 400, (
+            "Holding a revision that isn't secure and tick-tock should be rejected."
+        )
+        assert not LandingJob.objects.exists(), "No landing job should be created."
+        return
+
+    result, status_code = legacy_api_transplants.post(phab, user, request)
+    assert status_code == 202, "The landing request should be accepted."
+    assert LandingJob.objects.get(pk=result["id"]).status == expected_status, (
+        f"The landing job should be {expected_status}."
+    )
+
+    with pytest.raises(LegacyAPIException):
+        legacy_api_transplants.post(phab, user, request)
+    assert LandingJob.objects.count() == 1, (
+        "A stack with a pending or held job should not be landable again."
+    )
 
 
 @pytest.mark.django_db(transaction=True)

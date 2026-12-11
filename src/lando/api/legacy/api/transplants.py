@@ -13,6 +13,7 @@ from lando.api.legacy.projects import (
     get_data_policy_review_phid,
     get_release_managers,
     get_sec_approval_project_phid,
+    get_tick_tock_project_phid,
 )
 from lando.api.legacy.reviews import (
     approvals_for_commit_message,
@@ -80,6 +81,7 @@ def _parse_transplant_request(data: dict) -> dict:
         "landing_path": landing_path,
         "confirmation_token": confirmation_token,
         "flags": flags,
+        "hold": bool(data.get("hold")),
     }
 
 
@@ -108,6 +110,21 @@ def _get_middle_revision_from_landing_path(
     if revision is None:
         raise LegacyAPIException(404, "Stack Not Found")
     return revision
+
+
+def _is_tick_tock(
+    phab: PhabricatorClient, revisions: list[dict], secure_project_phid: str | None
+) -> bool:
+    """Return whether any of `revisions` is a secure revision tagged tick-tock."""
+    tick_tock_phid = get_tick_tock_project_phid(phab)
+    if secure_project_phid is None or tick_tock_phid is None:
+        return False
+    return any(
+        revision_is_secure(revision, secure_project_phid)
+        and tick_tock_phid
+        in phab.expect(revision, "attachments", "projects", "projectPHIDs")
+        for revision in revisions
+    )
 
 
 def dryrun(phab: PhabricatorClient, user: User, data: dict) -> dict[str, Any]:
@@ -148,7 +165,13 @@ def dryrun(phab: PhabricatorClient, user: User, data: dict) -> dict[str, Any]:
     assessment = run_landing_checks(stack_state)
 
     # NOTE: we should switch to returning the `StackAssessment` directly.
-    return assessment.to_dict()
+    result = assessment.to_dict()
+    result["tick_tock"] = _is_tick_tock(
+        phab,
+        [revision for revision, _diff in landing_assessment.to_land],
+        stack_state.secure_project_phid,
+    )
+    return result
 
 
 def post(phab: PhabricatorClient, user: User, data: dict) -> tuple[dict[str, int], int]:
@@ -261,6 +284,13 @@ def post(phab: PhabricatorClient, user: User, data: dict) -> tuple[dict[str, int
 
     revisions = [r[0] for r in to_land]
 
+    hold = parsed_transplant_request["hold"]
+    if hold and not _is_tick_tock(phab, revisions, stack_state.secure_project_phid):
+        raise LegacyAPIException(
+            400,
+            "Only secure revisions tagged tick-tock can be queued for the security team.",
+        )
+
     # Reuse the users, projects and secure project PHID fetched while building
     # the assessment state, which cover every revision in the stack.
     users = stack_state.users
@@ -342,7 +372,11 @@ def post(phab: PhabricatorClient, user: User, data: dict) -> tuple[dict[str, int
     with LandingJob.lock_table():
         if (
             LandingJob.revisions_query(stack_ids)
-            .filter(status__in=([JobStatus.SUBMITTED, JobStatus.IN_PROGRESS]))
+            .filter(
+                status__in=(
+                    [JobStatus.CREATED, JobStatus.SUBMITTED, JobStatus.IN_PROGRESS]
+                )
+            )
             .count()
             != 0
         ):
@@ -363,7 +397,9 @@ def post(phab: PhabricatorClient, user: User, data: dict) -> tuple[dict[str, int
         revision.save()
 
     # Submit landing job.
-    job.status = JobStatus.SUBMITTED
+    # Held jobs are landed later by the security team, so they stay CREATED.
+    if not hold:
+        job.status = JobStatus.SUBMITTED
     job.set_landed_revision_diffs()
     job.save()
 
