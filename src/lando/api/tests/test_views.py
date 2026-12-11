@@ -1112,7 +1112,7 @@ class TestLandingBatchAPIView:
     @pytest.mark.parametrize(
         "input_data,expected_error",
         [
-            ({"check": 0}, "This field is required."),
+            ({"dryrun": 0}, "This field is required."),
             ({"stacks": []}, "This field is required."),
             ({"stacks": 1}, "Stacks must be a list."),
             ({"stacks": [1, "a", 3]}, "Stacks must be a list of lists."),
@@ -1140,9 +1140,9 @@ class TestLandingBatchAPIView:
         assert response.status_code == 400
         assert response.json()["stacks"] == [expected_error]
 
-    @pytest.mark.parametrize("check", (1, 0))
+    @pytest.mark.parametrize("dryrun", (1, 0))
     @pytest.mark.django_db()
-    def test__LandingBatchAPIView__post__happy_path(self, check, client):
+    def test__LandingBatchAPIView__post__happy_path(self, dryrun, client):
         """Create two jobs, then submit them as a batch."""
         job_1 = LandingJob.objects.create()
         job_2 = LandingJob.objects.create()
@@ -1164,7 +1164,7 @@ class TestLandingBatchAPIView:
             job_2,
         )
 
-        input_data = {"stacks": [["D1", "D2"], ["D4", "D5", "D6"]], "check": check}
+        input_data = {"stacks": [["D1", "D2"], ["D4", "D5", "D6"]], "dryrun": dryrun}
 
         response = client.post(
             "/api/batch",
@@ -1172,7 +1172,7 @@ class TestLandingBatchAPIView:
             content_type="application/json",
         )
 
-        if check == 1:
+        if dryrun == 1:
             assert response.status_code == 200
             assert response.json() == {"result": "Would submit 2 jobs."}
         else:
@@ -1189,9 +1189,9 @@ class TestLandingBatchAPIView:
             assert job_1.priority == 1000
             assert job_2.priority == 999
 
-    @pytest.mark.parametrize("check", (1, 0))
+    @pytest.mark.parametrize("dryrun", (1, 0))
     @pytest.mark.django_db()
-    def test__LandingBatchAPIView__post__missing_landing_job(self, check, client):
+    def test__LandingBatchAPIView__post__missing_landing_job(self, dryrun, client):
         """Create one job, then try to submit two jobs as a batch."""
         job_1 = LandingJob.objects.create()
 
@@ -1203,7 +1203,7 @@ class TestLandingBatchAPIView:
             job_1,
         )
 
-        input_data = {"stacks": [["D1", "D2"], ["D4", "D5", "D6"]], "check": check}
+        input_data = {"stacks": [["D1", "D2"], ["D4", "D5", "D6"]], "dryrun": dryrun}
 
         response = client.post(
             "/api/batch",
@@ -1218,9 +1218,9 @@ class TestLandingBatchAPIView:
             ]
         }
 
-    @pytest.mark.parametrize("check", (1, 0))
+    @pytest.mark.parametrize("dryrun", (1, 0))
     @pytest.mark.django_db()
-    def test__LandingBatchAPIView__post__missing_revision(self, check, client):
+    def test__LandingBatchAPIView__post__missing_revision(self, dryrun, client):
         """Try to submit a job with a revision mismatch."""
         job_1 = LandingJob.objects.create()
 
@@ -1231,7 +1231,7 @@ class TestLandingBatchAPIView:
             job_1,
         )
 
-        input_data = {"stacks": [["D1", "D2"]], "check": check}
+        input_data = {"stacks": [["D1", "D2"]], "dryrun": dryrun}
 
         response = client.post(
             "/api/batch",
@@ -1246,9 +1246,9 @@ class TestLandingBatchAPIView:
             ]
         }
 
-    @pytest.mark.parametrize("check", (1, 0))
+    @pytest.mark.parametrize("dryrun", (1, 0))
     @pytest.mark.django_db()
-    def test__LandingBatchAPIView__post__multiple_jobs(self, check, client):
+    def test__LandingBatchAPIView__post__multiple_jobs(self, dryrun, client):
         """Try to submit an ambiguous job."""
         job_1 = LandingJob.objects.create()
         job_2 = LandingJob.objects.create()
@@ -1265,7 +1265,7 @@ class TestLandingBatchAPIView:
             job_2,
         )
 
-        input_data = {"stacks": [["D1", "D2"]], "check": check}
+        input_data = {"stacks": [["D1", "D2"]], "dryrun": dryrun}
 
         response = client.post(
             "/api/batch",
@@ -1276,9 +1276,9 @@ class TestLandingBatchAPIView:
         assert response.status_code == 400
         assert response.json() == {"__all__": ["Multiple jobs found for ['D1', 'D2']"]}
 
-    @pytest.mark.parametrize("check", (1, 0))
+    @pytest.mark.parametrize("dryrun", (1, 0))
     @pytest.mark.django_db()
-    def test__LandingBatchAPIView__post__job_has_wrong_status(self, check, client):
+    def test__LandingBatchAPIView__post__job_has_wrong_status(self, dryrun, client):
         """Try to submit a job that is not in the correct status."""
         job_1 = LandingJob.objects.create(status=JobStatus.SUBMITTED)
 
@@ -1289,7 +1289,7 @@ class TestLandingBatchAPIView:
             job_1,
         )
 
-        input_data = {"stacks": [["D1", "D2"]], "check": check}
+        input_data = {"stacks": [["D1", "D2"]], "dryrun": dryrun}
 
         response = client.post(
             "/api/batch",
@@ -1327,7 +1327,7 @@ class TestLandingBatchAPIView:
             job_2,
         )
 
-        input_data = {"stacks": [["D1", "D2"], ["D4", "D5", "D6"]], "check": 0}
+        input_data = {"stacks": [["D1", "D2"], ["D4", "D5", "D6"]], "dryrun": 0}
 
         response = client.post(
             "/api/batch",

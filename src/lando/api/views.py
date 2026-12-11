@@ -506,6 +506,7 @@ class PullRequestUpdateWebhook(View, PrivateRepoPermissionMixin):
         return JsonResponse({"status": "success"})
 
 
+@method_decorator(csrf_exempt, name="dispatch")
 class LandingBatchAPIView(APIView):
     def get(self, request: WSGIRequest, batch_id: int, *args, **kwargs) -> JsonResponse:
         """Return a given batch's landing job statuses and list of revision IDs."""
@@ -519,7 +520,7 @@ class LandingBatchAPIView(APIView):
     def post(self, request: WSGIRequest, *args, **kwargs) -> JsonResponse:
         """Given a list of stacks, submit their respective landing jobs.
 
-        If `check` parameter is passed as True, only checks if landing jobs can
+        If `dryrun` parameter is passed as True, only checks if landing jobs can
         be submitted (i.e., perform a "dry run").
 
         """
@@ -543,7 +544,7 @@ class LandingBatchAPIView(APIView):
             """Helper form to validate POST data."""
 
             stacks = forms.JSONField(validators=[stacks_validator])
-            check = forms.BooleanField(required=False)
+            dryrun = forms.BooleanField(required=False)
 
             def clean(self) -> dict[str, Any]:
                 """Convert provided stacks to a list of landing jobs."""
@@ -584,7 +585,7 @@ class LandingBatchAPIView(APIView):
             return JsonResponse(form.errors, status=400)
 
         data = form.cleaned_data
-        if data["check"]:
+        if data["dryrun"]:
             return JsonResponse(
                 {"result": f"Would submit {len(data['landing_jobs'])} jobs."}
             )
