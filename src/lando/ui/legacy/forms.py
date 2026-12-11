@@ -22,6 +22,7 @@ class TransplantRequestForm(forms.Form):
         widget=forms.widgets.HiddenInput, required=False
     )
     flags = forms.JSONField(widget=forms.widgets.HiddenInput, required=False)
+    hold = forms.BooleanField(required=False)
 
     # Mailbox fields.
     author_name = forms.CharField(
