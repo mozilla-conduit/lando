@@ -506,6 +506,7 @@ class PullRequestUpdateWebhook(View, PrivateRepoPermissionMixin):
         return JsonResponse({"status": "success"})
 
 
+@method_decorator(csrf_exempt, name="dispatch")
 class LandingBatchAPIView(APIView):
     def authorize_request(self, request: WSGIRequest) -> JsonResponse:
         """Check user permissions and authorize the request accordingly."""
