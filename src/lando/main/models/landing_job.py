@@ -37,10 +37,13 @@ class LandingBatch(BaseModel):
             remaining_landing_jobs = self.landing_jobs.filter(
                 status=JobStatus.SUBMITTED
             )
+            remaining_landing_job_ids = list(
+                remaining_landing_jobs.values_list("id", flat=True)
+            )
             for job in remaining_landing_jobs:
                 job.batch_id = None
                 job.transition_status(JobAction.UNSUBMIT)
-        return list(remaining_landing_jobs.values_list("id", flat=True))
+        return remaining_landing_job_ids
 
     def to_dict(self) -> dict[str, Any]:
         landing_jobs = self.landing_jobs.all()
