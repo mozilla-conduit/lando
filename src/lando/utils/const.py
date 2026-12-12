@@ -17,5 +17,5 @@ URL_USERINFO_RE = re.compile(
 
 # Uplift documentation URL.
 UPLIFT_DOCS_URL = (
-    "https://wiki.mozilla.org/index.php?title=Release_Management/Requesting_an_Uplift"
+    "https://source.firefox.dev/docs/release-mgmt/requesting_an_uplift.html"
 )

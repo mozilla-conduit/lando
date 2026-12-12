@@ -1,0 +1,22 @@
+{% extends "partials/layout.html" %}
+{% block page_title %}Uplift guide{% endblock %}
+{% block main %}
+    <section class="section">
+        <div class="container">
+            <div class="content">
+                <h1 class="title">Requesting an uplift</h1>
+                <p>
+                    An uplift takes a fix that is already in mainline and lands it on a release train such as beta or release.
+                    Lando does the mechanical work. Release management decides whether the patch should go.
+                </p>
+            </div>
+            {# The guide is a Vue component. Without JavaScript this notice stays. #}
+            <div id="uplift-help" data-help="{{ help_data|tojson|forceescape }}">
+                <noscript>This guide needs JavaScript. The same steps are in the <a href="{{ docs_url }}">uplift documentation</a>.</noscript>
+            </div>
+        </div>
+    </section>
+{% endblock %}
+{% block scripts %}
+    <script src="{{ static_url }}uplift.js" type="module" charset="utf-8"></script>
+{% endblock %}
