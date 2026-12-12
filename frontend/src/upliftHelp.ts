@@ -45,6 +45,10 @@ export const STEPS: Step[] = [
         who: "You",
         title: "Choose trains and answer the questions",
         text: "Pick a Firefox version to have Lando tick the matching train, or tick trains yourself. Fill in the assessment, then choose Create uplift request.",
+        note: {
+            term: "a train",
+            text: "A release channel's repository, such as firefox-beta, firefox-release or firefox-esr140. Patches reach users by riding the trains, and an uplift lands a fix on a train ahead of its normal schedule. In Lando a train is a repository that requires approval, so the form offers only those and landing on one needs release manager approval. Picking a Firefox version ticks the matching trains for you. Train names start with firefox- and are not the same as the branch name; moz-phab uplift --list-trains lists them.",
+        },
     },
     {
         who: "Lando",

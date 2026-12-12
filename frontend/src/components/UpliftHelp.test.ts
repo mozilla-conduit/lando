@@ -85,6 +85,15 @@ describe("UpliftHelp", () => {
         expect(wrapper.text()).toContain("What is Try?");
     });
 
+    it("explains what a train is when choosing trains", async () => {
+        window.location.hash = "#request";
+        const wrapper = mount(UpliftHelp, { props: { data: DATA } });
+        await wrapper.findAll(".UpliftHelp-steps button")[1].trigger("click");
+        expect(wrapper.text()).toContain("Choose trains and answer the questions");
+        expect(wrapper.text()).toContain("What is a train?");
+        expect(wrapper.text()).toContain("firefox-beta");
+    });
+
     it("shows what a question asks", async () => {
         window.location.hash = "#assessment";
         const wrapper = mount(UpliftHelp, { props: { data: DATA } });
