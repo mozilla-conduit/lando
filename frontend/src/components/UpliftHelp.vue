@@ -139,8 +139,13 @@ const node = computed(() => CONFLICT_TREE[trail.value[trail.value.length - 1]]);
             <h2>The workflow in Lando, step by step</h2>
             <div class="columns">
                 <div class="column is-two-fifths">
-                    <ol class="UpliftHelp-steps">
-                        <li v-for="(s, i) in STEPS" :key="s.title">
+                    <div class="UpliftHelp-steps" role="list">
+                        <div
+                            v-for="(s, i) in STEPS"
+                            :key="s.title"
+                            role="listitem"
+                            class="mb-1"
+                        >
                             <button
                                 class="button is-fullwidth is-justify-content-flex-start"
                                 :class="{ 'is-link is-light': i === stepIndex }"
@@ -149,8 +154,8 @@ const node = computed(() => CONFLICT_TREE[trail.value[trail.value.length - 1]]);
                             >
                                 {{ i + 1 }}. {{ s.title }}
                             </button>
-                        </li>
-                    </ol>
+                        </div>
+                    </div>
                 </div>
                 <div class="column box" aria-live="polite">
                     <h3>{{ step.title }}</h3>
@@ -199,8 +204,13 @@ const node = computed(() => CONFLICT_TREE[trail.value[trail.value.length - 1]]);
             </p>
             <div class="columns">
                 <div class="column is-two-fifths">
-                    <ol class="UpliftHelp-steps">
-                        <li v-for="(q, i) in data.questions" :key="q.field">
+                    <div class="UpliftHelp-steps" role="list">
+                        <div
+                            v-for="(q, i) in data.questions"
+                            :key="q.field"
+                            role="listitem"
+                            class="mb-1"
+                        >
                             <button
                                 class="button is-fullwidth is-justify-content-flex-start"
                                 :class="{ 'is-link is-light': i === questionIndex }"
@@ -209,8 +219,8 @@ const node = computed(() => CONFLICT_TREE[trail.value[trail.value.length - 1]]);
                             >
                                 {{ i + 1 }}. {{ q.label }}
                             </button>
-                        </li>
-                    </ol>
+                        </div>
+                    </div>
                 </div>
                 <div class="column box" aria-live="polite">
                     <h3>{{ question.label }}</h3>
@@ -306,14 +316,3 @@ const node = computed(() => CONFLICT_TREE[trail.value[trail.value.length - 1]]);
         </section>
     </div>
 </template>
-
-<style scoped>
-.UpliftHelp-steps {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-}
-.UpliftHelp-steps li {
-    margin: 0 0 0.25rem;
-}
-</style>

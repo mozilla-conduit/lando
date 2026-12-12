@@ -29,9 +29,13 @@
                     Select the repositories you wish to uplift to and complete the
                     <strong>uplift assessment</strong> below. Lando will check your patch
                     for merge conflicts and create new uplift revisions in Phabricator if they
-                    apply cleanly. You will be notified if a patch conflicts. Unless Hackbot
-                    resolves the conflict (see the option below), it must be resolved manually
-                    and submitted with <code>moz-phab</code>.
+                    apply cleanly. You will be notified if a patch conflicts.
+                    {% if "resolve_conflicts_with_ai" in uplift.request_form.fields %}
+                        Unless Hackbot resolves the conflict (see the option below), it
+                    {% else %}
+                        The conflict
+                    {% endif %}
+                    must be resolved manually and submitted with <code>moz-phab</code>.
                     <a href="{{ uplift_help_section_url('conflicts') }}"
                        target="_blank">What to do about a conflict</a>.
                 </p>
