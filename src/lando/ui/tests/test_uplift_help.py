@@ -1,8 +1,12 @@
 import json
+import re
 from html import unescape
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from django.template.loader import render_to_string
 from django.urls import resolve
 
 from lando.main.models.uplift import UpliftAssessment
@@ -12,6 +16,7 @@ from lando.ui.uplift.help import (
     OUTCOME_HELP,
     PAGE_HELP_SECTION,
     help_data,
+    uplift_help_section_url,
     uplift_help_url,
 )
 
@@ -89,3 +94,41 @@ def test_help_menu_links_to_the_guide_before_the_documentation(client):
     documentation = html.index("moz-conduit.readthedocs.io")
     assert guide < documentation
     assert "Uplift guide" in html
+
+
+def test_uplift_help_section_url():
+    assert uplift_help_section_url("conflicts") == "/uplift/help/#conflicts"
+
+    with pytest.raises(ValueError):
+        uplift_help_section_url("nonsense")
+
+
+def test_templates_only_link_to_sections_that_exist():
+    """Every help link in a template must name a real section of the guide."""
+    templates = Path(__file__).parents[1] / "jinja2"
+    used = set()
+
+    for template in templates.rglob("*.html"):
+        used |= set(
+            re.findall(
+                r"uplift_help_section_url\(\s*'(\w+)'\s*\)", template.read_text()
+            )
+        )
+
+    assert used, "expected templates to link to the guide"
+    assert used <= set(HELP_SECTIONS)
+
+
+def test_failed_job_resolution_steps_link_to_the_conflicts_section():
+    job = SimpleNamespace(
+        id=1,
+        error="conflict",
+        error_breakdown=None,
+        target_repo=SimpleNamespace(short_name="beta", default_branch="beta"),
+        revisions=SimpleNamespace(all=lambda: []),
+        submission=SimpleNamespace(assessment=SimpleNamespace(id=7)),
+    )
+
+    html = render_to_string("stack/partials/uplift-job-error.html", {"job": job})
+
+    assert 'href="/uplift/help/#conflicts"' in html

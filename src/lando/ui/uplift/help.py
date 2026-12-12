@@ -92,6 +92,14 @@ def uplift_help_url(request: HttpRequest | None = None) -> str:
     return f"{url}#{section}" if section else url
 
 
+def uplift_help_section_url(section: str) -> str:
+    """Return the help page URL for one of its `HELP_SECTIONS`."""
+    if section not in HELP_SECTIONS:
+        raise ValueError(f"Unknown uplift help section: {section!r}")
+
+    return f"{reverse('uplift-help-page')}#{section}"
+
+
 def help_data() -> dict[str, Any]:
     """Return what the help component shows about the form and the statuses."""
     return {
