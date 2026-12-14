@@ -282,6 +282,11 @@ class UpliftSubmission(BaseModel):
     # than failing the job.
     resolve_conflicts_with_ai = models.BooleanField(default=False)
 
+    # Names of the requested trains the bug was marked `wontfix` for, which the
+    # requester chose to request anyway, and their optional explanation.
+    wontfix_trains = models.JSONField(default=list, blank=True)
+    wontfix_reason = models.TextField(blank=True, default="")
+
 
 class RevisionUpliftJob(BaseModel):
     """Through model to map revisions to uplift jobs."""

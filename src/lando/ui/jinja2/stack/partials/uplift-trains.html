@@ -55,3 +55,8 @@ jobs created, then those made outside Lando and linked to it. #}
         {% endfor %}
     </tbody>
 </table>
+{% for submission in card.assessment.uplift_submission.all() if submission.wontfix_trains %}
+    <p class="help">
+        Requested for {{ submission.wontfix_trains|join(", ") }} although marked wontfix{% if submission.wontfix_reason %}: {{ submission.wontfix_reason }}{% endif %}
+    </p>
+{% endfor %}
