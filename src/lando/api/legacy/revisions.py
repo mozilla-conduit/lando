@@ -405,6 +405,17 @@ def revision_is_secure(revision: dict, secure_project_phid: str) -> bool:
     return secure_project_phid in revision_project_tags
 
 
+def revision_is_tick_tock(
+    revision: dict, secure_project_phid: str, tick_tock_project_phid: str
+) -> bool:
+    """Is the given revision a secure revision tagged tick-tock?"""
+    return revision_is_secure(
+        revision, secure_project_phid
+    ) and tick_tock_project_phid in PhabricatorClient.expect(
+        revision, "attachments", "projects", "projectPHIDs"
+    )
+
+
 def revision_needs_testing_tag(
     revision: dict,
     repo: dict,

@@ -774,6 +774,7 @@ def blocker_landing_already_requested(
         .filter(
             status__in=(
                 (
+                    JobStatus.CREATED,
                     JobStatus.SUBMITTED,
                     JobStatus.DEFERRED,
                     JobStatus.IN_PROGRESS,

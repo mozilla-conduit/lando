@@ -23,6 +23,7 @@ from lando.api.legacy.projects import (
     RELMAN_PROJECT_SLUG,
     SEC_APPROVAL_PROJECT_SLUG,
     SEC_PROJ_SLUG,
+    TICK_TOCK_PROJ_SLUG,
 )
 from lando.api.legacy.stacks import (
     RevisionStack,
@@ -1766,6 +1767,7 @@ def phabdouble(monkeypatch):
 
     # Create required projects.
     phabdouble.project(SEC_PROJ_SLUG)
+    phabdouble.project(TICK_TOCK_PROJ_SLUG)
     phabdouble.project(CHECKIN_PROJ_SLUG)
     phabdouble.project(SEC_APPROVAL_PROJECT_SLUG)
     phabdouble.project(
