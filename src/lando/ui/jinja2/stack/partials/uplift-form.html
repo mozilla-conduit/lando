@@ -130,7 +130,7 @@
                 </fieldset>
             </section>
             <footer class="modal-card-foot">
-                <button class="button is-success has-text-white"
+                <button class="button is-success has-text-white uplift-request-submit"
                         {% if not uplift.can_create_uplift_submission %}disabled{% endif %}
                         title="{% if not uplift.can_create_uplift_submission %}Requesting uplift is blocked. See the error messages above for more detail.{% else %}Create Phabricator review requests for the selected patch stack to land in the specified uplift train.{% endif %}">
                     Create uplift request

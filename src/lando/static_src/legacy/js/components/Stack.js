@@ -55,6 +55,27 @@ $.fn.stack = function () {
             $(".uplift-request-modal").removeClass("is-active");
         });
 
+        // The uplift request is slow to respond, so stop a second click from
+        // queueing the same uplift again while the first is in flight.
+        $(".uplift-request-modal form").on("submit", function (e) {
+            let $submit = $(this).find(".uplift-request-submit");
+            if ($submit.prop("disabled")) {
+                e.preventDefault();
+                return;
+            }
+            $submit.prop("disabled", true).addClass("is-loading");
+        });
+
+        // Re-enable the button when the browser restores this page from its
+        // back-forward cache, so the form can be submitted again on purpose.
+        $(window).on("pageshow", function (e) {
+            if (e.originalEvent && e.originalEvent.persisted) {
+                $(".uplift-request-submit")
+                    .prop("disabled", false)
+                    .removeClass("is-loading");
+            }
+        });
+
         // Open the assessment modal named by the clicked button. The page renders
         // one modal per assessment it can edit, so the id selects between them.
         $(".assessment-modal-open").on("click", function () {

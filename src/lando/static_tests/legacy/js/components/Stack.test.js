@@ -126,3 +126,60 @@ describe("$.fn.stack actions", () => {
         ).toBe(false);
     });
 });
+
+// Render the uplift request form with its submit button.
+function renderUpliftForm() {
+    document.body.innerHTML = `
+        <div class="StackPage-stack"></div>
+        <div class="uplift-request-modal modal">
+            <form action="/uplift/" method="post">
+                <button class="button uplift-request-submit">Create uplift request</button>
+            </form>
+        </div>
+    `;
+    $(".StackPage-stack").stack();
+}
+
+describe("$.fn.stack uplift request form", () => {
+    test("submitting disables the button so it can't be submitted twice", () => {
+        renderUpliftForm();
+
+        let firstSubmit = $.Event("submit");
+        $(".uplift-request-modal form").triggerHandler(firstSubmit);
+
+        expect(firstSubmit.isDefaultPrevented(), "The first submit goes through.").toBe(
+            false,
+        );
+        expect(
+            $(".uplift-request-submit").prop("disabled"),
+            "The submit button is disabled after submitting.",
+        ).toBe(true);
+        expect(
+            $(".uplift-request-submit").hasClass("is-loading"),
+            "The submit button shows it is loading.",
+        ).toBe(true);
+
+        let secondSubmit = $.Event("submit");
+        $(".uplift-request-modal form").triggerHandler(secondSubmit);
+
+        expect(secondSubmit.isDefaultPrevented(), "The second submit is blocked.").toBe(
+            true,
+        );
+    });
+
+    test("restoring the page from the back-forward cache re-enables the button", () => {
+        renderUpliftForm();
+        $(".uplift-request-modal form").triggerHandler($.Event("submit"));
+
+        window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+
+        expect(
+            $(".uplift-request-submit").prop("disabled"),
+            "The submit button is enabled again.",
+        ).toBe(false);
+        expect(
+            $(".uplift-request-submit").hasClass("is-loading"),
+            "The submit button no longer shows it is loading.",
+        ).toBe(false);
+    });
+});
