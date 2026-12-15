@@ -1,5 +1,5 @@
 # Copy Node.js from official image to avoid running third-party install scripts.
-FROM node:20-slim AS node
+FROM node:25-slim AS node
 
 # Copy Rust from official image to avoid running third-party install scripts.
 FROM rust:1.100-slim AS rust
