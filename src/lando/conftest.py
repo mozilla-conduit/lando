@@ -1689,6 +1689,16 @@ def headless_user(user, direct_push_permission) -> tuple[User, str]:
 
 
 @pytest.fixture
+def authorize_user(user):
+    """Add a given permission to the specified user (defaults to `user` fixture)."""
+
+    def _authorize_user(perm_codename, authenticated_user=user):
+        user.user_permissions.add(Permission.objects.get(codename=perm_codename))
+
+    return _authorize_user
+
+
+@pytest.fixture
 def needs_data_classification_project(phabdouble):
     return phabdouble.project(NEEDS_DATA_CLASSIFICATION_SLUG)
 
