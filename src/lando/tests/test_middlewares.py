@@ -1,3 +1,5 @@
+from unittest import mock
+
 import pytest
 from django.test.client import Client
 
@@ -110,3 +112,32 @@ def test_cors_acao_header(
         assert "access-control-allow-origin" not in resp.headers, (
             f"Unexpected ACAO header present for request from '{origin}' to '{path}'"
         )
+
+
+@pytest.mark.parametrize(
+    "auth_header,method,path,auth__call_count",
+    (
+        ("bearer 1234", "get", "/api/batch/123", 1),
+        ("bearer 1234", "post", "/api/batch", 1),
+        ("bearer 1234", "delete", "/api/batch/123", 1),
+        (None, "delete", "/api/batch/123", 0),  # no header
+        ("somethingelse", "delete", "/api/batch/123", 0),  # incorrect format
+        ("somethin gelse", "delete", "/api/batch/123", 0),  # incorrect format
+        ("bearer 1234", "get", "/D1234", 0),  # disallowed endpoint
+    ),
+)
+@pytest.mark.django_db
+def test__APITokenAuthenticationMiddleware(
+    auth_header, method, path, auth__call_count, client, monkeypatch
+):
+    mock_auth = mock.MagicMock()
+    mock_auth.return_value = None
+    monkeypatch.setattr(
+        "lando.main.auth.APITokenAuthenticationBackend.authenticate", mock_auth
+    )
+    if auth_header:
+        headers = {"Authorization": auth_header}
+    else:
+        headers = {}
+    getattr(client, method)(path, headers=headers)
+    assert mock_auth.call_count == auth__call_count

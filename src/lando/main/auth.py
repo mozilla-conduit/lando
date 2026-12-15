@@ -15,6 +15,7 @@ from mozilla_django_oidc.auth import OIDCAuthenticationBackend
 
 # requests is a transitive dependency of mozilla-django-oidc.
 from lando.environments import Environment
+from lando.headless_api.models.tokens import ApiToken
 from lando.main.models.profile import Profile, filter_claims
 from lando.utils.github import GitHubAPIClient, verify_github_signature
 from lando.utils.phabricator import PhabricatorClient
@@ -182,6 +183,14 @@ class LandoOIDCAuthenticationBackend(OIDCAuthenticationBackend):
         return super().update_user(user, claims)
 
 
+def get_bearer_token(request: WSGIRequest) -> str | None:
+    """If auth header is present, extract bearer token and return it."""
+    if authorization := request.META.get("HTTP_AUTHORIZATION"):
+        scheme, token = authorization.split(maxsplit=1)
+        if scheme.lower() == "bearer":
+            return token
+
+
 class AccessTokenLandoOIDCAuthenticationBackend(LandoOIDCAuthenticationBackend):
     """Authenticates a user based on a Bearer access_token.
 
@@ -190,17 +199,30 @@ class AccessTokenLandoOIDCAuthenticationBackend(LandoOIDCAuthenticationBackend):
 
     def authenticate(self, request: WSGIRequest, **kwargs) -> User | None:
         # If a bearer token is present in the request, use it to authenticate the user.
-        if authorization := request.META.get("HTTP_AUTHORIZATION"):
-            scheme, token = authorization.split(maxsplit=1)
-            if scheme.lower() == "bearer":
-                try:
-                    # get_or_create_user and get_userinfo uses neither id_token nor payload.
-                    return self.get_or_create_user(token, None, None)
-                except SuspiciousOperation as exc:
-                    logger.warning("failed to get or create user: %s", exc)
-                    return None
-
+        token = get_bearer_token(request)
+        if token:
+            try:
+                # get_or_create_user and get_userinfo uses neither id_token nor payload.
+                return self.get_or_create_user(token, None, None)
+            except SuspiciousOperation as exc:
+                logger.warning("failed to get or create user: %s", exc)
+                return None
         return None
+
+
+class APITokenAuthenticationBackend(BaseBackend):
+    """Authenticates a user based on a Lando API token."""
+
+    def authenticate(self, request: WSGIRequest, token_string: str) -> User:
+        if not token_string:
+            return None
+
+        try:
+            token = ApiToken.verify_token(token_string)
+        except ValueError:
+            return None
+        else:
+            return token.user
 
 
 def require_authenticated_user(f: Callable) -> Callable:
