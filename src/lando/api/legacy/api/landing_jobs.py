@@ -110,7 +110,22 @@ class LandingJobApiView(View):
                 data = {"errors": [f"The provided status {status} is not allowed."]}
                 return JsonResponse(data, status=400)
 
-            if landing_job.status in (JobStatus.SUBMITTED, JobStatus.DEFERRED):
+            if (
+                landing_job.status in (JobStatus.SUBMITTED, JobStatus.DEFERRED)
+                and landing_job.batch
+            ):
+                data = {
+                    "errors": [
+                        "This job can not be cancelled since it was submitted with a batch."
+                    ]
+                }
+                return JsonResponse(data, status=400)
+
+            if landing_job.status in (
+                JobStatus.CREATED,
+                JobStatus.SUBMITTED,
+                JobStatus.DEFERRED,
+            ):
                 landing_job.transition_status(JobAction.CANCEL)
                 landing_job.save()
                 return JsonResponse({"id": landing_job.id})

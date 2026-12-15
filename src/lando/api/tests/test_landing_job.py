@@ -24,39 +24,37 @@ def landing_job(repo_mc):
     return _landing_job
 
 
+@pytest.mark.parametrize(
+    "status,batch,end_status,response_code",
+    [
+        (JobStatus.CREATED, False, JobStatus.CANCELLED, 200),
+        (JobStatus.CREATED, True, JobStatus.CANCELLED, 200),
+        (JobStatus.SUBMITTED, False, JobStatus.CANCELLED, 200),
+        (JobStatus.SUBMITTED, True, JobStatus.SUBMITTED, 400),
+        (JobStatus.DEFERRED, False, JobStatus.CANCELLED, 200),
+        (JobStatus.DEFERRED, True, JobStatus.DEFERRED, 400),
+    ],
+)
 @pytest.mark.django_db
-def test_cancel_landing_job_cancels_when_submitted(
-    authenticated_client, user, landing_job
+def test_cancel_landing_job_cancels_when_created_submitted_deferred(
+    status, batch, end_status, response_code, authenticated_client, user, landing_job
 ):
     """Test happy path; cancelling a job that has not started yet."""
-    job = landing_job(JobStatus.SUBMITTED, requester_email=user.email)
+    job = landing_job(status, requester_email=user.email)
+    if batch:
+        job.batch = LandingBatch.objects.create()
+        job.save()
+
     response = authenticated_client.put(
         f"/landing_jobs/{job.id}/",
         json.dumps({"status": JobStatus.CANCELLED.value}),
     )
 
-    assert response.status_code == 200
-    assert response.json()["id"] == job.id
+    assert response.status_code == response_code
+    if response.status_code == 200:
+        assert response.json()["id"] == job.id
     job.refresh_from_db()
-    assert job.status == JobStatus.CANCELLED
-
-
-@pytest.mark.django_db
-def test_cancel_landing_job_cancels_when_deferred(
-    authenticated_client, user, landing_job, mock_permissions
-):
-    """Test happy path; cancelling a job that has been deferred."""
-    job = landing_job(JobStatus.DEFERRED, requester_email=user.email)
-    response = authenticated_client.put(
-        f"/landing_jobs/{job.id}/",
-        json.dumps({"status": JobStatus.CANCELLED.value}),
-        permissions=mock_permissions,
-    )
-
-    assert response.status_code == 200
-    assert response.json()["id"] == job.id
-    job.refresh_from_db()
-    assert job.status == JobStatus.CANCELLED
+    assert job.status == end_status
 
 
 @pytest.mark.django_db
