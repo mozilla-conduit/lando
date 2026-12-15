@@ -38,12 +38,14 @@ from lando.api.legacy.transplants import (
 from lando.main.models import Repo
 from lando.main.models.revision import Revision
 from lando.utils.phabricator import PhabricatorClient
+from lando.utils.profiling import marker
 
 logger = logging.getLogger(__name__)
 
 HTTP_404_STRING = "Revision does not exist or you do not have permission to view it"
 
 
+@marker("stacks.get", "D{revision_id}")
 def get(phab: PhabricatorClient, revision_id: int) -> dict[str, Any]:
     """Get the stack a revision is part of.
 
