@@ -677,6 +677,9 @@ class RevisionView(LandoView):
             "dryrun": dryrun,
             "stack": stack,
             "rows": list(zip(reversed(order), reversed(drawing_rows), strict=False)),
+            # A single revision has nothing to connect, and its lone dot reads as
+            # an error marker.
+            "draw_graph": len(order) > 1,
             "drawing_width": drawing_width,
             "landing_jobs": landing_jobs,
             "revisions": revisions,
