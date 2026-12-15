@@ -25,6 +25,31 @@ class LandingStrategy(models.TextChoices):
     TWO_WAY = "TWO_WAY", "2-way apply (applied at the target tip)"
 
 
+class LandingBatch(BaseModel):
+    # Minimum priority to start job at in a batch.
+    PRIORITY_NAMESPACE = 1000
+
+    def to_dict(self) -> dict[str, Any]:
+        landing_jobs = self.landing_jobs.all()
+        data = {
+            "batch_id": self.id,
+            "landing_jobs": [
+                {
+                    "id": job.id,
+                    "status": job.status,
+                    "revision_ids": [
+                        f"D{revision_id}"
+                        for revision_id in job.revisions.all().values_list(
+                            "revision_id", flat=True
+                        )
+                    ],
+                }
+                for job in landing_jobs
+            ],
+        }
+        return data
+
+
 class LandingJob(BaseJob):
     """A landing job for Phabricator revisions."""
 
@@ -81,6 +106,15 @@ class LandingJob(BaseJob):
         related_name="handover_jobs",
     )
     is_handed_over = models.BooleanField(null=True, blank=True)
+
+    batch = models.ForeignKey(
+        LandingBatch,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="landing_jobs",
+        help_text="Groups landing jobs by batch for reference.",
+    )
 
     @property
     def landed_phabricator_revisions(self) -> dict:
