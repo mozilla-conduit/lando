@@ -112,6 +112,9 @@ class JobAction(enum.Enum):
     # Submit the job.
     SUBMIT = "SUBMIT"
 
+    # Unsubmit the job.
+    UNSUBMIT = "UNSUBMIT"
+
     # Complete the job and land a revision in a repository.
     LAND = "LAND"
 
@@ -244,6 +247,10 @@ class BaseJob(BaseModel):
             JobAction.SUBMIT: {
                 "required_params": [],
                 "status": JobStatus.SUBMITTED,
+            },
+            JobAction.UNSUBMIT: {
+                "required_params": [],
+                "status": JobStatus.CREATED,
             },
             JobAction.LAND: {
                 "required_params": ["commit_id"],
