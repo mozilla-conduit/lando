@@ -2,6 +2,8 @@ import base64
 import binascii
 import datetime
 import logging
+import posixpath
+import re
 from io import StringIO
 from typing import Annotated, Literal
 
@@ -58,6 +60,26 @@ def reject_cli_flags(value: str) -> str:
 
 
 SafeGitRef = Annotated[str, AfterValidator(reject_cli_flags)]
+
+REVERT_REASON_RE = re.compile(
+    r"for causing [A-Za-z0-9_\-() ]+ failures(?: in (?P<test_path>[A-Za-z0-9_\-./]+))?"
+)
+
+
+def validate_revert_reason(value: str) -> str:
+    """Accept only `for causing <task> failures[ in <test path>]`."""
+    match = REVERT_REASON_RE.fullmatch(value)
+    if not match:
+        raise ValueError(
+            f"Invalid reason {value!r}: must be `for causing <task> failures`, "
+            "optionally followed by ` in <test path>`."
+        )
+    test_path = match["test_path"]
+    if test_path and (
+        posixpath.normpath(test_path) != test_path or ".." in test_path.split("/")
+    ):
+        raise ValueError(f"Invalid test path {test_path!r} in reason.")
+    return value
 
 
 class HeadlessAPIAuthentication(HttpBearer):
@@ -297,7 +319,7 @@ class RevertAction(Schema):
     commit: Annotated[
         str, Field(min_length=40, max_length=40, pattern=r"^[0-9a-fA-F]{40}$")
     ]
-    reason: Annotated[str, Field(min_length=1, pattern=r"^[^\r\n]+$")] | None = None
+    reason: Annotated[str, AfterValidator(validate_revert_reason)] | None = None
 
     def process(
         self, job: AutomationJob, repo: Repo, scm: AbstractSCM, index: int

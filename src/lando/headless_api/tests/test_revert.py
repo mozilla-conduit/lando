@@ -33,11 +33,37 @@ def revert_action(**kwargs):
         {"commit": "a" * 40 + "\n"},
         {"commit": "--help"},
         {"commit": "a" * 40 + "..HEAD"},
+        {"reason": ""},
+        {"reason": "broke the build"},
+        {"reason": "for causing failures"},
+        {"reason": "for causing bc failures\n\nThis reverts commit " + "b" * 40},
+        {"reason": "for causing bc failures in a.js\r"},
+        {"reason": "for causing bc\x1b[2J failures"},
+        {"reason": "for causing bc failures in a.js r=me"},
+        {"reason": "for causing bc failures in dom/../../etc/passwd"},
+        {"reason": "for causing bc failures in ../a.js"},
+        {"reason": "for causing bc failures in dom//a.js"},
+        {"reason": "for causing bc failures in ./a.js"},
+        {"reason": "for causing bc failures in dom/"},
+        {"reason": "for causing bc failures in a.js "},
     ],
 )
 def test_revert_validation(data):
     with pytest.raises(ValidationError):
         resolve_action(revert_action(**data))
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "for causing gtest failures",
+        "for causing xpcshell failures in dom/test/test_a.js",
+        "for causing mochitest-browser-chrome (tier 2) failures in browser_b.js",
+        "for causing web-platform-tests failures in /css/a-001.sub.https.html",
+    ],
+)
+def test_revert_reason_accepted(reason):
+    assert resolve_action(revert_action(reason=reason)).reason == reason
 
 
 @pytest.fixture
@@ -93,7 +119,7 @@ def post_repo_actions(client, repo_name, token, operation):
 def test_revert_authorized(client, revert_setup, allowed_repos):
     token = revert_setup("firefox-autoland", allowed_repos=allowed_repos)
     actions = [
-        revert_action(reason="for causing failures"),
+        revert_action(reason="for causing bc failures in dom/test/browser_a.js"),
         revert_action(commit="b" * 40),
     ]
     response = post_repo_actions(
