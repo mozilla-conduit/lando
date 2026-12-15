@@ -1,7 +1,6 @@
 import json
 import logging
 from collections import defaultdict
-from datetime import datetime
 from functools import wraps
 from json.decoder import JSONDecodeError
 from typing import Any, Callable
@@ -18,7 +17,8 @@ from django.views import View
 from django.views.decorators.csrf import csrf_exempt
 from requests import HTTPError
 
-from lando.api.legacy.commit_message import parse_bugs, replace_reviewers
+from lando.api.legacy.commit_message import parse_bugs
+from lando.api.legacy.revisions import build_patch_data_from_pull_request
 from lando.main.auth import (
     PrivateRepoPermissionMixin,
     require_authenticated_user,
@@ -32,7 +32,6 @@ from lando.main.models import (
     Revision,
     add_revisions_to_job,
 )
-from lando.main.models.configuration import ConfigurationKey, ConfigurationVariable
 from lando.main.models.landing_job import get_jobs_for_pull
 from lando.main.models.revision import DiffWarning, DiffWarningStatus
 from lando.main.scm import SCMType
@@ -345,31 +344,7 @@ class LandingJobPullRequestAPIView(PullRequestAPIView):
             requester_email=ldap_username,
             is_pull_request_job=True,
         )
-        author_name, author_email = self.pull_request.author
-
-        reviews_summary = self.pull_request.reviews_summary
-
-        reviewer_map = ConfigurationVariable.get(
-            ConfigurationKey.GITHUB_REVIEWERS_MAP, {}
-        )
-
-        reviewers = [
-            reviewer_map.get(u, u)
-            for u in reviews_summary
-            if reviews_summary.get(u) == self.pull_request.Review.APPROVED
-        ]
-        approvals = []
-
-        commit_message = replace_reviewers(
-            self.pull_request.commit_message, reviewers, approvals
-        )
-
-        patch_data = {
-            "author_name": author_name,
-            "author_email": author_email,
-            "commit_message": commit_message,
-            "timestamp": int(datetime.now().timestamp()),
-        }
+        patch_data = build_patch_data_from_pull_request(self.pull_request)
         revision = Revision.objects.create(
             pull_number=self.pull_request.number,
             pull_head_sha=self.pull_request.head_sha,
