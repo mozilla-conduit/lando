@@ -3,7 +3,7 @@ import functools
 import hashlib
 import json
 import logging
-from collections import namedtuple
+from collections import defaultdict, namedtuple
 from dataclasses import dataclass, replace
 from typing import Any, Callable, Self
 
@@ -12,6 +12,7 @@ import rs_parsepatch
 from django.conf import settings
 from django.contrib.auth.models import User
 from django.core.cache import cache
+from django.db.models import Q
 
 from lando.api.legacy.bmo import (
     BugFetchError,
@@ -237,6 +238,51 @@ class StackAssessmentState:
             landing_assessment=landing_assessment,
         )
 
+    @functools.cached_property
+    def revision_ids(self) -> list[int]:
+        return [
+            PhabricatorClient.expect(revision, "id")
+            for revision in self.stack_data.revisions.values()
+        ]
+
+    @functools.cached_property
+    def latest_landed_jobs(self) -> dict[int, LandingJob]:
+        jobs = (
+            LandingJob.revisions_query(self.revision_ids)
+            .filter(status=JobStatus.LANDED)
+            .order_by("-updated_at")
+            .prefetch_related("revisionlandingjob_set__revision")
+        )
+        latest = {}
+        for job in jobs:
+            for revision_id in landed_diff_ids(job):
+                latest.setdefault(revision_id, job)
+        return latest
+
+    @functools.cached_property
+    def active_diff_warnings(self) -> dict[tuple[int, int], list]:
+        warnings = defaultdict(list)
+        for warning in DiffWarning.objects.filter(
+            revision_id__in=self.revision_ids, status=DiffWarningStatus.ACTIVE
+        ):
+            warnings[(warning.revision_id, warning.diff_id)].append(warning.data)
+        return warnings
+
+    @functools.cached_property
+    def hackbot_resolution_revision_ids(self) -> set[int]:
+        if not self.revision_ids:
+            return set()
+
+        query = Q()
+        for revision_id in self.revision_ids:
+            query |= Q(uplift_revision_ids__contains=[revision_id])
+        resolutions = HackbotResolution.objects.filter(query).values_list(
+            "uplift_revision_ids", flat=True
+        )
+        return {
+            revision_id for revision_ids in resolutions for revision_id in revision_ids
+        } & set(self.revision_ids)
+
     def assessment_blocking_pairs(self) -> set[str]:
         """Return the set of revisions which should be considered as blockers."""
         if self.landing_assessment:
@@ -461,6 +507,14 @@ def warning_blocking_reviews(
     )
 
 
+def landed_diff_ids(job: LandingJob) -> dict[int, int]:
+    return {
+        row.revision.revision_id: row.diff_id
+        for row in job.revisionlandingjob_set.all()
+        if row.revision is not None
+    }
+
+
 @RevisionWarningCheck("Has previously landed.")
 def warning_previously_landed(
     revision: dict, diff: dict, stack_state: StackAssessmentState
@@ -468,17 +522,13 @@ def warning_previously_landed(
     revision_id = PhabricatorClient.expect(revision, "id")
     diff_id = PhabricatorClient.expect(diff, "id")
 
-    job = (
-        LandingJob.revisions_query([revision_id])
-        .filter(status=JobStatus.LANDED)
-        .order_by("-updated_at")
-        .first()
-    )
+    job = stack_state.latest_landed_jobs.get(revision_id)
 
     if job is None:
         return None
 
-    revision_to_diff_id = job.landed_phabricator_revisions
+    revision_to_diff_id = landed_diff_ids(job)
+    only_revision = len(revision_to_diff_id) == 1
     if job.revision_to_diff_id:
         legacy_data = {
             int(legacy_revision_id): int(legacy_diff_id)
@@ -487,7 +537,6 @@ def warning_previously_landed(
         revision_to_diff_id.update(legacy_data)
     landed_diff_id = revision_to_diff_id[revision_id]
     same = diff_id == landed_diff_id
-    only_revision = job.revisions.count() == 1
 
     return (
         "Already landed with {is_same_string} diff ({landed_diff_id}), "
@@ -619,13 +668,7 @@ def warning_revision_missing_testing_tag(
 def warning_diff_warning(
     revision: dict, diff: dict, stack_state: StackAssessmentState
 ) -> list[str] | None:
-    warnings = DiffWarning.objects.filter(
-        revision_id=revision["id"],
-        diff_id=diff["id"],
-        status=DiffWarningStatus.ACTIVE,
-    )
-    if warnings.count():
-        return [w.data for w in warnings]
+    return stack_state.active_diff_warnings.get((revision["id"], diff["id"]))
 
 
 @RevisionWarningCheck("Revision is marked as WIP.")
@@ -962,9 +1005,9 @@ def blocker_ai_change_not_approved(
             'use "Approve AI Change" on Phabricator.'
         )
 
-    is_hackbot_resolution = HackbotResolution.objects.filter(
-        uplift_revision_ids__contains=[revision["id"]]
-    ).exists()
+    is_hackbot_resolution = (
+        revision["id"] in stack_state.hackbot_resolution_revision_ids
+    )
     if status == "none" and is_hackbot_resolution:
         return (
             "Hackbot resolved a merge conflict in this revision, but Lando could "

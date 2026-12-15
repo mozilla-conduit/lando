@@ -7,6 +7,8 @@ import pytest
 import requests
 from django.contrib.auth.models import Permission, User
 from django.core.cache import cache
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 
 from lando.api.legacy import api as legacy_api
 from lando.api.legacy.api import transplants as legacy_api_transplants
@@ -2006,6 +2008,65 @@ def test_dryrun_from_state_matches_dryrun(
     assert {
         phid: attrs["blocked"] for phid, attrs in stack["stack"].nodes.items()
     } == blocked_before, "The dryrun should not modify the stack's blocked reasons."
+
+
+@pytest.mark.django_db
+def test_queries_do_not_grow_with_stack(
+    user,
+    phabdouble,
+    mocked_repo_config,
+    release_management_project,
+    needs_data_classification_project,
+    sec_approval_project,
+    secure_project,
+    make_landing_job,
+    repo_mc,
+):
+    repo = phabdouble.repo()
+    target_repo = repo_mc(SCMType.GIT)
+    phab = phabdouble.get_phabricator_client()
+
+    def count_queries(stack_size: int) -> tuple[int, int]:
+        revisions, diffs = [], []
+        for _ in range(stack_size):
+            diffs.append(phabdouble.diff())
+            revisions.append(
+                phabdouble.revision(
+                    diff=diffs[-1], repo=repo, depends_on=revisions[-1:]
+                )
+            )
+        landing_path = [
+            (revision["id"], diff["id"])
+            for revision, diff in zip(revisions, diffs, strict=True)
+        ]
+        make_landing_job(
+            target_repo=target_repo,
+            landing_path=landing_path,
+            status=JobStatus.LANDED,
+        )
+        for revision_id, diff_id in landing_path:
+            DiffWarning.objects.create(
+                revision_id=revision_id,
+                diff_id=diff_id,
+                group=DiffWarningGroup.GENERAL,
+                data={"message": "warning"},
+            )
+        data = {
+            "landing_path": [
+                {"revision_id": f"D{revision_id}", "diff_id": diff_id}
+                for revision_id, diff_id in landing_path
+            ]
+        }
+        with CaptureQueriesContext(connection) as dryrun_queries:
+            legacy_api_transplants.dryrun(phab, user, data)
+        with CaptureQueriesContext(connection) as stack_queries:
+            legacy_api.stacks.get(phab, revisions[-1]["id"])
+        return len(dryrun_queries), len(stack_queries)
+
+    count_queries(1)
+    assert count_queries(2) == count_queries(6), (
+        "Assessing a stack with landing history should not query for each revision."
+    )
 
 
 @pytest.mark.django_db

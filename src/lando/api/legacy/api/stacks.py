@@ -130,8 +130,12 @@ def get_with_assessment_state(
     }
 
     revisions_response = []
+    lando_revisions = Revision.objects.prefetch_related("landing_jobs").in_bulk(
+        [phab_revision["id"] for phab_revision in stack_data.revisions.values()],
+        field_name="revision_id",
+    )
     for _phid, phab_revision in stack_data.revisions.items():
-        lando_revision = Revision.one_or_none(revision_id=phab_revision["id"])
+        lando_revision = lando_revisions.get(phab_revision["id"])
         revision_phid = PhabricatorClient.expect(phab_revision, "phid")
         fields = PhabricatorClient.expect(phab_revision, "fields")
         diff_phid = PhabricatorClient.expect(fields, "diffPHID")
