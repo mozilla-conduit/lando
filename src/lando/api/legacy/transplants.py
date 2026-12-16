@@ -59,6 +59,7 @@ from lando.main.models import (
 from lando.main.models.uplift import HackbotResolution
 from lando.main.support import LegacyAPIException, diff_has_disallowed_author
 from lando.utils.landing_checks import (
+    ChangedFile,
     DiffAssessor,
     PreventDotGithubCheck,
     PreventNSPRCheck,
@@ -140,7 +141,7 @@ class StackAssessmentState:
     phab: PhabricatorClient
     stack_data: RevisionData
     stack: RevisionStack
-    parsed_diffs: dict[int, list[dict]]
+    parsed_diffs: dict[int, list[ChangedFile]]
     landable_stack: RevisionStack
     statuses: dict[str, PhabricatorRevisionStatus]
     landable_repos: dict[str, Repo]
@@ -164,7 +165,7 @@ class StackAssessmentState:
         phab: PhabricatorClient,
         stack_data: RevisionData,
         stack: RevisionStack,
-        parsed_diffs: dict[int, dict],
+        parsed_diffs: dict[int, list[ChangedFile]],
         landable_repos: dict[str, Repo],
         supported_repos: dict[str, Repo],
         reviewers: dict,

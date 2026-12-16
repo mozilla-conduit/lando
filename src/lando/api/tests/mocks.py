@@ -1482,6 +1482,13 @@ class PhabricatorDouble:
 
         return to_response(diffs[0])
 
+    @conduit_method("differential.custom.getrawdiffs")
+    def differential_custom_getrawdiffs(self, *, diffIDs):
+        return {
+            str(diff_id): self.differential_getrawdiff(diffID=diff_id)
+            for diff_id in diffIDs
+        }
+
     @conduit_method("differential.creatediff")
     def differential_creatediff(
         self, *, changes, creationMethod, repositoryPHID, **kwargs

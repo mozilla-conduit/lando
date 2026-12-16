@@ -1,3 +1,4 @@
+import itertools
 import logging
 from collections import namedtuple
 from collections.abc import (
@@ -10,8 +11,11 @@ from django.core.cache import cache
 
 from lando.main.models import Repo
 from lando.utils.cache import get_or_fetch_many
+from lando.utils.landing_checks import ChangedFile
 from lando.utils.phabricator import (
+    PhabricatorAPIException,
     PhabricatorClient,
+    call_conduit_in_parallel,
     result_list_to_phid_dict,
 )
 from lando.utils.profiling import marker
@@ -412,44 +416,76 @@ def get_landable_repos_for_revision_data(
     return {phid: repo for phid, repo in repos.items() if repo}
 
 
-@marker("get_raw_diff_by_id", "{diff_id}")
-def get_raw_diff_by_id(phab: PhabricatorClient, diff_id: int) -> str:
-    """Get a `differential.rawdiff` response for the given diff ID.
+PARSED_DIFFS_CACHE_TIMEOUT = 24 * 60 * 60
+RAW_DIFFS_PER_REQUEST = 25
 
-    Handles retrieving and setting responses from Phabricator in the cache.
+
+def parsed_diff_cache_key(diff_id: int) -> str:
+    return f"parsed_diff_{diff_id}"
+
+
+def request_changed_files(
+    phab: PhabricatorClient, diff_ids: list[int]
+) -> dict[int, list[ChangedFile]]:
+    """Get the files the given diffs change from their raw diffs, keyed by diff ID.
+
+    If the request fails, for example because the patches together are too large
+    for Phabricator to return at once, the diffs are requested one at a time.
     """
-    # Check for data in the cache.
-    cache_key = f"raw_diff_{diff_id}"
-    if cache.has_key(cache_key):
-        return cache.get(cache_key)
-
-    # Request data from Phabricator and set in the cache.
-    raw_diff = phab.call_conduit("differential.getrawdiff", diffID=diff_id)
-
-    cache.set(cache_key, raw_diff)
-    return raw_diff
+    try:
+        raw_diffs = phab.call_conduit(
+            "differential.custom.getrawdiffs", diffIDs=diff_ids
+        )
+    except PhabricatorAPIException:
+        if len(diff_ids) == 1:
+            raise
+        logger.warning(
+            "Requesting raw diffs together failed, requesting them one at a time.",
+            extra={"diff_ids": diff_ids},
+        )
+        changed_files = {}
+        for diff_id in diff_ids:
+            changed_files |= request_changed_files(phab, [diff_id])
+        return changed_files
+    with marker("rs_parsepatch.get_diffs"):
+        return {
+            int(diff_id): [
+                {"filename": parsed["filename"], "modes": parsed["modes"]}
+                for parsed in rs_parsepatch.get_diffs(raw_diff)
+            ]
+            for diff_id, raw_diff in raw_diffs.items()
+        }
 
 
 @marker("get_parsed_diffs")
 def get_parsed_diffs(
     phab: PhabricatorClient, stack_data: RevisionData
-) -> dict[int, dict]:
-    """Return a mapping of diff PHID to `rs-parsepatch` parsed `diff --git` content."""
-    raw_diffs = {}
+) -> dict[int, list[ChangedFile]]:
+    """Return the files the latest diff of each revision changes, keyed by diff ID.
 
-    # Get the latest diffs for each revision.
-    latest_diffs = [
-        stack_data.diffs[phab.expect(revision, "fields", "diffPHID")]
+    The raw diffs are requested `RAW_DIFFS_PER_REQUEST` at a time, concurrently,
+    and the files they change are cached, since a diff never changes.
+    """
+    latest_diff_ids = [
+        phab.expect(stack_data.diffs[phab.expect(revision, "fields", "diffPHID")], "id")
         for revision in stack_data.revisions.values()
     ]
 
-    for diff in latest_diffs:
-        diff_id = phab.expect(diff, "id")
+    def fetch(diff_ids: list[int]) -> dict[int, list[ChangedFile]]:
+        batches = [
+            list(batch)
+            for batch in itertools.batched(
+                diff_ids, RAW_DIFFS_PER_REQUEST, strict=False
+            )
+        ]
+        changed_files = {}
+        for batch in call_conduit_in_parallel(phab, request_changed_files, batches):
+            changed_files |= batch
+        return changed_files
 
-        raw_diffs[diff_id] = get_raw_diff_by_id(phab, diff_id)
-
-    with marker("rs_parsepatch.get_diffs"):
-        return {
-            diff_id: rs_parsepatch.get_diffs(diff)
-            for diff_id, diff in raw_diffs.items()
-        }
+    return get_or_fetch_many(
+        {diff_id: parsed_diff_cache_key(diff_id) for diff_id in latest_diff_ids},
+        fetch,
+        timeout=PARSED_DIFFS_CACHE_TIMEOUT,
+        immutable=True,
+    )

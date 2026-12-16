@@ -13,7 +13,12 @@ from django.test.utils import CaptureQueriesContext
 from lando.api.legacy import api as legacy_api
 from lando.api.legacy.api import transplants as legacy_api_transplants
 from lando.api.legacy.projects import SEC_PROJ_SLUG, TICK_TOCK_PROJ_SLUG
-from lando.api.legacy.stacks import RevisionData
+from lando.api.legacy.stacks import (
+    RevisionData,
+    get_parsed_diffs,
+    parsed_diff_cache_key,
+    request_extended_revision_data,
+)
 from lando.api.legacy.transactions import get_revisions_with_unresolved_comments
 from lando.api.legacy.transplants import (
     RevisionWarning,
@@ -54,6 +59,7 @@ from lando.main.support import LegacyAPIException
 from lando.utils.landing_checks import PreventDotGithubCheck
 from lando.utils.phabricator import (
     PhabricatorClient,
+    PhabricatorCommunicationException,
     PhabricatorRevisionStatus,
     ReviewerStatus,
 )
@@ -811,6 +817,10 @@ def test_integrated_transplant_reads_no_cached_phabricator_data(
         reviewer_group["phid"] in constraints.get("phids", [])
         for constraints in project_searches
     ), "The projects cached by the stack page should be fetched again."
+    assert "differential.custom.getrawdiffs" not in methods, (
+        "The files changed by each diff never change, so they should be read from "
+        "the cache."
+    )
     assert not any(
         SEC_PROJ_SLUG in constraints.get("slugs", [])
         for constraints in project_searches
@@ -2006,6 +2016,85 @@ def test_unresolved_comment_stack(
     assert result["warnings"][0]["display"] == "Revision has unresolved comments.", (
         "the warning display should match warning_unresolved_comments"
     )
+
+
+def test_get_parsed_diffs_batches(phabdouble):
+    revisions = [phabdouble.revision(diff=phabdouble.diff()) for _ in range(51)]
+    phab = phabdouble.get_phabricator_client()
+    stack_data = request_extended_revision_data(phab, [r["phid"] for r in revisions])
+
+    with mock.patch.object(
+        PhabricatorClient, "call_conduit", wraps=PhabricatorClient.call_conduit
+    ) as mock_call_conduit:
+        parsed_diffs = get_parsed_diffs(phab, stack_data)
+
+    assert sorted(
+        len(call.kwargs["diffIDs"]) for call in mock_call_conduit.call_args_list
+    ) == [1, 25, 25], "The raw diffs should be requested 25 at a time."
+    assert len(parsed_diffs) == len(revisions)
+
+
+def test_get_parsed_diffs_failed_batch_requested_one_at_a_time(phabdouble):
+    revisions = [phabdouble.revision(diff=phabdouble.diff()) for _ in range(3)]
+    phab = phabdouble.get_phabricator_client()
+    stack_data = request_extended_revision_data(phab, [r["phid"] for r in revisions])
+    call_conduit = PhabricatorClient.call_conduit
+    requested = []
+
+    def fail_batches(client, method, **kwargs):
+        requested.append(len(kwargs["diffIDs"]))
+        if len(kwargs["diffIDs"]) > 1:
+            raise PhabricatorCommunicationException("Response too large.")
+        return call_conduit(method, **kwargs)
+
+    with mock.patch.object(PhabricatorClient, "call_conduit", fail_batches):
+        parsed_diffs = get_parsed_diffs(phab, stack_data)
+
+    assert requested == [3, 1, 1, 1], (
+        "A failed batch should be requested one diff at a time."
+    )
+    assert len(parsed_diffs) == len(revisions)
+
+
+def test_get_parsed_diffs_failed_single_diff_raises(phabdouble):
+    revision = phabdouble.revision(diff=phabdouble.diff())
+    phab = phabdouble.get_phabricator_client()
+    stack_data = request_extended_revision_data(phab, [revision["phid"]])
+
+    with (
+        mock.patch.object(
+            PhabricatorClient,
+            "call_conduit",
+            side_effect=PhabricatorCommunicationException("Unreachable."),
+        ),
+        pytest.raises(PhabricatorCommunicationException),
+    ):
+        get_parsed_diffs(phab, stack_data)
+
+
+def test_get_parsed_diffs_cached(phabdouble, locmem_cache):
+    revisions = [phabdouble.revision(diff=phabdouble.diff()) for _ in range(2)]
+    phab = phabdouble.get_phabricator_client()
+    stack_data = request_extended_revision_data(phab, [r["phid"] for r in revisions])
+    diff_ids = [
+        stack_data.diffs[revision["fields"]["diffPHID"]]["id"]
+        for revision in stack_data.revisions.values()
+    ]
+    cache.set(parsed_diff_cache_key(diff_ids[0]), [{"filename": "cached"}])
+
+    with mock.patch.object(
+        PhabricatorClient, "call_conduit", wraps=PhabricatorClient.call_conduit
+    ) as mock_call_conduit:
+        parsed_diffs = get_parsed_diffs(phab, stack_data)
+
+    assert [call.kwargs["diffIDs"] for call in mock_call_conduit.call_args_list] == [
+        diff_ids[1:]
+    ], "Only the diffs missing from the cache should be requested."
+    assert parsed_diffs[diff_ids[0]] == [{"filename": "cached"}]
+    assert parsed_diffs[diff_ids[1]] and all(
+        set(parsed) == {"filename", "modes"} for parsed in parsed_diffs[diff_ids[1]]
+    ), "Only the file names and modes should be kept."
+    assert cache.get(parsed_diff_cache_key(diff_ids[1])) == parsed_diffs[diff_ids[1]]
 
 
 @pytest.mark.django_db(transaction=True)
