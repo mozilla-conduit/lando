@@ -7,7 +7,9 @@ from django.http import Http404
 
 from lando.api.legacy.commit_message import format_commit_message
 from lando.api.legacy.projects import (
+    RELMAN_PROJECT_SLUG,
     get_data_policy_review_phid,
+    get_project_phid,
     get_release_managers,
     get_sec_approval_project_phid,
     prefetch_landing_check_project_phids,
@@ -86,8 +88,8 @@ def get_with_assessment_state(
 
     supported_repos = Repo.get_mapping()
 
-    release_managers = get_release_managers(phab)
-    if not release_managers:
+    relman_group_phid = get_project_phid(RELMAN_PROJECT_SLUG, phab)
+    if not relman_group_phid:
         raise Exception("Could not find `#release-managers` project on Phabricator.")
 
     data_policy_review_phid = get_data_policy_review_phid(phab)
@@ -95,8 +97,6 @@ def get_with_assessment_state(
         raise Exception(
             "Could not find `#needs-data-classification` project on Phabricator."
         )
-
-    relman_group_phid = str(phab.expect(release_managers, "phid"))
 
     stack = RevisionStack(set(stack_data.revisions.keys()), edges)
     stack_state = build_stack_assessment_state(
@@ -126,10 +126,17 @@ def get_with_assessment_state(
     if not sec_approval_project_phid:
         raise Exception("Could not find `#sec-approval` project on Phabricator.")
 
-    relman_phids = {
-        member["phid"]
-        for member in release_managers["attachments"]["members"]["members"]
-    }
+    relman_phids = set()
+    if any(
+        (repo := supported_repos.get(phab_repo["fields"]["shortName"]))
+        and repo.approval_required
+        for phab_repo in stack_data.repositories.values()
+    ):
+        release_managers = get_release_managers(phab)
+        relman_phids = {
+            member["phid"]
+            for member in release_managers["attachments"]["members"]["members"]
+        }
 
     revisions_response = []
     lando_revisions = Revision.objects.prefetch_related("landing_jobs").in_bulk(

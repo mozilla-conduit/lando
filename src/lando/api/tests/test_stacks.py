@@ -875,6 +875,38 @@ def test_integrated_stack_endpoint_prefetches_project_phids(
     )
 
 
+@pytest.mark.parametrize(
+    "repo_name,fetches_release_managers",
+    [("mozilla-central", False), ("mozilla-uplift", True)],
+)
+@pytest.mark.django_db
+def test_integrated_stack_endpoint_fetches_release_managers_for_uplift(
+    user,
+    phabdouble,
+    mocked_repo_config,
+    release_management_project,
+    needs_data_classification_project,
+    sec_approval_project,
+    secure_project,
+    repo_name,
+    fetches_release_managers,
+):
+    r1 = phabdouble.revision(repo=phabdouble.repo(name=repo_name))
+    phab = phabdouble.get_phabricator_client()
+
+    with mock.patch.object(phab, "call_conduit", wraps=phab.call_conduit) as call:
+        stacks.get(phab, r1["id"])
+
+    member_lookups = [
+        conduit_call
+        for conduit_call in call.call_args_list
+        if conduit_call.kwargs.get("attachments", {}).get("members")
+    ]
+    assert bool(member_lookups) is fetches_release_managers, (
+        "The release managers are only needed for repositories that take uplifts."
+    )
+
+
 @pytest.mark.django_db
 def test_integrated_stack_endpoint_skips_warning_checks(
     user,
