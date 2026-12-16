@@ -17,6 +17,7 @@ from lando.api.legacy.transplants import (
     build_stack_assessment_state,
     run_landing_checks,
 )
+from lando.api.legacy.users import user_search
 from lando.main.models import Repo
 from lando.utils.phabricator import PhabricatorClient, PhabricatorRevisionStatus
 
@@ -1215,6 +1216,21 @@ def test_revisionstack_iter_stack_no_valid_path_raises():
         ValueError, match="Could not walk from a root node to nonexistent"
     ):
         list(stack.iter_stack_from_root("nonexistent"))
+
+
+def test_user_search_cached(phabdouble, locmem_cache):
+    phab = phabdouble.get_phabricator_client()
+    user = phabdouble.user(username="reviewer")
+    phids = [user["phid"], "PHID-PROJ-notauser", None]
+
+    with mock.patch.object(phab, "call_conduit", wraps=phab.call_conduit) as call:
+        first = user_search(phab, phids)
+        second = user_search(phab, phids)
+
+    assert set(first) == {user["phid"]} and second == first
+    assert [conduit_call.args[0] for conduit_call in call.call_args_list] == [
+        "user.search"
+    ], "Users should be searched once, ignoring PHIDs which are not users."
 
 
 def test_project_search_cached_per_viewer(phabdouble, locmem_cache):
