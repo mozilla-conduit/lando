@@ -210,6 +210,19 @@ def get_revisions_by_id(
     return result_list_to_phid_dict(phab.expect(revs, "data"))
 
 
+REVISIONS_PER_DIFF_SEARCH = 10
+
+
+def search_diffs(phab: PhabricatorClient, revision_phids: list[str]) -> list[dict]:
+    """Return every diff of the given revisions, with the `commits` attachment."""
+    diffs = phab.call_conduit_collated(
+        "differential.diff.search",
+        constraints={"revisionPHIDs": revision_phids},
+        attachments={"commits": True},
+    )
+    return phab.expect(diffs, "data")
+
+
 DIFFS_CACHE_TIMEOUT = 60 * 60
 
 
@@ -239,22 +252,34 @@ def get_diffs_by_revision_phid(
     """Fetch every diff of the given PHID-keyed revisions from Phabricator.
 
     Returns a PHID-keyed dict of diff data with the `commits` attachment. The diffs
-    of a revision are cached until it is modified or its active diff changes, once
-    the active diff has its commits, which moz-phab sets after attaching the diff.
-    Raises `ValueError` if fewer diffs than revisions are returned.
+    are searched for `REVISIONS_PER_DIFF_SEARCH` revisions at a time, concurrently.
+    The diffs of a revision are cached until it is modified or its active diff
+    changes, once the active diff has its commits, which moz-phab sets after
+    attaching the diff. Raises `ValueError` if the active diff of a revision is
+    missing.
     """
 
     def fetch(phids: list[str]) -> dict[str, list[dict]]:
-        diffs = phab.call_conduit_collated(
-            "differential.diff.search",
-            constraints={"revisionPHIDs": phids},
-            attachments={"commits": True},
-        )
-        phab.expect(diffs, "data", len(phids) - 1)
+        batches = [
+            list(batch)
+            for batch in itertools.batched(
+                phids, REVISIONS_PER_DIFF_SEARCH, strict=False
+            )
+        ]
         diffs_by_revision = {phid: [] for phid in phids}
-        for diff in phab.expect(diffs, "data"):
-            revision_phid = PhabricatorClient.expect(diff, "fields", "revisionPHID")
-            diffs_by_revision[revision_phid].append(diff)
+        for diffs in call_conduit_in_parallel(phab, search_diffs, batches):
+            for diff in diffs:
+                revision_phid = PhabricatorClient.expect(diff, "fields", "revisionPHID")
+                diffs_by_revision[revision_phid].append(diff)
+
+        if missing := [
+            phid
+            for phid in phids
+            if PhabricatorClient.expect(revisions[phid], "fields", "diffPHID")
+            not in {diff["phid"] for diff in diffs_by_revision[phid]}
+        ]:
+            raise ValueError(f"The active diffs of {missing} were not found.")
+
         return diffs_by_revision
 
     diffs_by_revision = get_or_fetch_many(

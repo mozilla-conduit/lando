@@ -284,6 +284,35 @@ def test_get_diffs_by_revision_phid_waits_for_commits(phabdouble, locmem_cache):
     )
 
 
+def test_get_diffs_by_revision_phid_batches(phabdouble):
+    phab = phabdouble.get_phabricator_client()
+    stack = [phabdouble.revision() for _ in range(11)]
+    revisions = get_revisions_by_phid(phab, [r["phid"] for r in stack])
+
+    with mock.patch.object(
+        PhabricatorClient, "call_conduit", wraps=PhabricatorClient.call_conduit
+    ) as call:
+        diffs = get_diffs_by_revision_phid(phab, revisions)
+
+    assert sorted(
+        len(conduit_call.kwargs["constraints"]["revisionPHIDs"])
+        for conduit_call in call.call_args_list
+    ) == [1, 10], "The diffs should be searched for 10 revisions at a time."
+    assert len(diffs) == len(stack)
+
+
+def test_get_diffs_by_revision_phid_missing_active_diff(phabdouble):
+    phab = phabdouble.get_phabricator_client()
+    revision = phabdouble.revision()
+    revisions = get_revisions_by_phid(phab, [revision["phid"]])
+
+    with (
+        mock.patch("lando.api.legacy.stacks.search_diffs", return_value=[]),
+        pytest.raises(ValueError, match="active diffs"),
+    ):
+        get_diffs_by_revision_phid(phab, revisions)
+
+
 def test_request_extended_revision_data_diff_and_revision_repo(phabdouble):
     phab = phabdouble.get_phabricator_client()
 
