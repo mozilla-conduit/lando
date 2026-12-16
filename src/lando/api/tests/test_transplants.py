@@ -1895,7 +1895,6 @@ def test_unresolved_comment_warn(
         comments=["this is done"],
         fields={"isDone": True},
     )
-    # get_inline_comments should filter out unrelated transaction types.
     phabdouble.transaction("dummy", r1)
 
     result = legacy_api_transplants.dryrun(
@@ -1985,7 +1984,6 @@ def test_unresolved_comment_stack(
         fields={"isDone": True},
     )
 
-    # get_inline_comments should filter out unrelated transaction types.
     phabdouble.transaction("dummy", r3)
 
     result = legacy_api_transplants.dryrun(

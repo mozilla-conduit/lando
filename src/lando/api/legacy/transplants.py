@@ -48,7 +48,7 @@ from lando.api.legacy.stacks import (
     get_diffs_for_revision,
     get_landable_repos_for_revision_data,
 )
-from lando.api.legacy.transactions import get_inline_comments
+from lando.api.legacy.transactions import get_revisions_with_unresolved_comments
 from lando.api.legacy.users import user_search
 from lando.main.models import (
     DiffWarning,
@@ -292,6 +292,10 @@ class StackAssessmentState:
             }
 
         return set(self.stack_data.revisions.keys())
+
+    @functools.cached_property
+    def revisions_with_unresolved_comments(self) -> set[str]:
+        return get_revisions_with_unresolved_comments(self.phab, self.stack_data)
 
     @functools.cached_property
     def landing_path_tip_phid(self) -> str | None:
@@ -684,10 +688,7 @@ def warning_wip_commit_message(
 def warning_unresolved_comments(
     revision: dict, diff: dict, stack_state: StackAssessmentState
 ) -> str | None:
-    if not all(
-        stack_state.phab.expect(inline, "fields", "isDone")
-        for inline in get_inline_comments(stack_state.phab, f"D{revision['id']}")
-    ):
+    if revision["phid"] in stack_state.revisions_with_unresolved_comments:
         return "Revision has unresolved comments."
 
 

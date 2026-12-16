@@ -1037,10 +1037,18 @@ def test_integrated_stack_endpoint_skips_warning_checks(
     phab = phabdouble.get_phabricator_client()
     check = mock.Mock(return_value=None, __name__="warning_check")
 
-    with mock.patch("lando.api.legacy.transplants.WARNING_CHECKS", [check]):
+    with (
+        mock.patch("lando.api.legacy.transplants.WARNING_CHECKS", [check]),
+        mock.patch.object(
+            PhabricatorClient, "call_conduit", wraps=PhabricatorClient.call_conduit
+        ) as call,
+    ):
         stacks.get(phab, r1["id"])
 
     check.assert_not_called()
+    assert "differential.custom.revision.unresolved-inlines" not in [
+        c.args[0] for c in call.call_args_list
+    ], "The data only the warning checks read should not be fetched."
 
 
 @pytest.mark.django_db
