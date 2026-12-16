@@ -52,6 +52,7 @@ from lando.main.models import (
     add_revisions_to_job,
 )
 from lando.main.support import LegacyAPIException, diff_has_disallowed_author
+from lando.utils.cache import uncached_reads
 from lando.utils.phabricator import PhabricatorClient
 from lando.utils.profiling import marker
 from lando.utils.tasks import admin_remove_phab_project
@@ -186,6 +187,7 @@ def dryrun_from_state(
     return result
 
 
+@uncached_reads()
 def post(phab: PhabricatorClient, user: User, data: dict) -> tuple[dict[str, int], int]:
     """Submit a landing request."""
     parsed_transplant_request = _parse_transplant_request(data)

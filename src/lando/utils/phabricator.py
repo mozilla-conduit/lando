@@ -1,3 +1,4 @@
+import hashlib
 import json
 import logging
 from datetime import (
@@ -326,6 +327,11 @@ class PhabricatorClient:
             A python datetime object for the same time.
         """
         return datetime.fromtimestamp(int(timestamp), timezone.utc)
+
+    @property
+    def viewer_key(self) -> str:
+        """A hash of the API token, for cache keys of data that depends on the viewer."""
+        return hashlib.sha256(self.api_token.encode("utf-8")).hexdigest()
 
     def verify_api_token(self) -> dict | None:
         """Verifies that the api token is valid.

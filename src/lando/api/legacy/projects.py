@@ -2,9 +2,8 @@ import logging
 from typing import Optional
 
 from django.conf import settings
-from django.core.cache import cache
 
-from lando.utils.cache import cache_method
+from lando.utils.cache import cache_method, get_or_fetch_many
 from lando.utils.phabricator import PhabricatorClient, result_list_to_phid_dict
 from lando.utils.profiling import marker
 
@@ -49,22 +48,21 @@ def project_search(
         phabricator: A PhabricatorClient instance.
         project_phids: A list of project phids to search.
     """
-    if not project_phids:
-        return {}
 
-    project_phids = list(project_phids)
-    project_phids.sort()
-    cache_key = ",".join(project_phids)
+    def fetch(phids: list[str]) -> dict[str, dict]:
+        projects = phabricator.call_conduit_collated(
+            "project.search", constraints={"phids": phids}
+        )
+        return result_list_to_phid_dict(phabricator.expect(projects, "data"))
 
-    if cache.has_key(cache_key):
-        return cache.get(cache_key)
-
-    projects = phabricator.call_conduit(
-        "project.search", constraints={"phids": project_phids}
+    return get_or_fetch_many(
+        {
+            phid: f"project_{phabricator.viewer_key}_{phid}"
+            for phid in project_phids
+            if phid and phid.startswith("PHID-PROJ-")
+        },
+        fetch,
     )
-    result = result_list_to_phid_dict(phabricator.expect(projects, "data"))
-    cache.set(cache_key, result)
-    return result
 
 
 def _project_phid_cache_key(project_slug: str, *args, **kwargs) -> str:

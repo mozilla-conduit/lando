@@ -4,6 +4,7 @@ import pytest
 from django.http import Http404
 
 from lando.api.legacy.api import stacks
+from lando.api.legacy.projects import project_search
 from lando.api.legacy.stacks import (
     RevisionStack,
     build_stack_graph,
@@ -16,7 +17,7 @@ from lando.api.legacy.transplants import (
     run_landing_checks,
 )
 from lando.main.models import Repo
-from lando.utils.phabricator import PhabricatorRevisionStatus
+from lando.utils.phabricator import PhabricatorClient, PhabricatorRevisionStatus
 
 
 def test_build_stack_graph_single_node(phabdouble):
@@ -1112,3 +1113,22 @@ def test_revisionstack_iter_stack_no_valid_path_raises():
         ValueError, match="Could not walk from a root node to nonexistent"
     ):
         list(stack.iter_stack_from_root("nonexistent"))
+
+
+def test_project_search_cached_per_viewer(phabdouble, locmem_cache):
+    project = phabdouble.project("reviewer-group")
+    phab = phabdouble.get_phabricator_client()
+    other_viewer = phabdouble.get_phabricator_client()
+    other_viewer.api_token = "api-other-viewer"
+
+    with mock.patch.object(
+        PhabricatorClient, "call_conduit", wraps=PhabricatorClient.call_conduit
+    ) as call:
+        first = project_search(phab, [project["phid"]])
+        second = project_search(phab, [project["phid"]])
+        project_search(other_viewer, [project["phid"]])
+
+    assert second == first
+    assert [c.args[0] for c in call.call_args_list].count("project.search") == 2, (
+        "Projects should be cached for each viewer separately."
+    )

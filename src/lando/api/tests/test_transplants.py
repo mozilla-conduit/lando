@@ -12,7 +12,7 @@ from django.test.utils import CaptureQueriesContext
 
 from lando.api.legacy import api as legacy_api
 from lando.api.legacy.api import transplants as legacy_api_transplants
-from lando.api.legacy.projects import TICK_TOCK_PROJ_SLUG
+from lando.api.legacy.projects import SEC_PROJ_SLUG, TICK_TOCK_PROJ_SLUG
 from lando.api.legacy.transplants import (
     RevisionWarning,
     StackAssessment,
@@ -50,7 +50,11 @@ from lando.main.models.revision import Revision
 from lando.main.scm import SCMType
 from lando.main.support import LegacyAPIException
 from lando.utils.landing_checks import PreventDotGithubCheck
-from lando.utils.phabricator import PhabricatorRevisionStatus, ReviewerStatus
+from lando.utils.phabricator import (
+    PhabricatorClient,
+    PhabricatorRevisionStatus,
+    ReviewerStatus,
+)
 from lando.utils.tasks import admin_remove_phab_project
 
 
@@ -760,6 +764,51 @@ def test_confirmation_token_warning_order():
         == StackAssessment.confirmation_token(w)
         for w in (warnings_b, reversed(warnings_a), reversed(warnings_b))
     )
+
+
+@pytest.mark.django_db(transaction=True)
+def test_integrated_transplant_reads_no_cached_phabricator_data(
+    app,
+    user,
+    phabdouble,
+    release_management_project,
+    needs_data_classification_project,
+    sec_approval_project,
+    secure_project,
+    register_codefreeze_uri,
+    mocked_repo_config,
+    locmem_cache,
+):
+    d1 = phabdouble.diff()
+    r1 = phabdouble.revision(diff=d1, repo=phabdouble.repo(name="mozilla-central"))
+    phabdouble.reviewer(r1, phabdouble.user(username="reviewer"))
+    reviewer_group = phabdouble.project("reviewer-group")
+    phabdouble.reviewer(r1, reviewer_group)
+    phab = phabdouble.get_phabricator_client()
+    legacy_api.stacks.get(phab, r1["id"])
+
+    with mock.patch.object(
+        PhabricatorClient, "call_conduit", wraps=PhabricatorClient.call_conduit
+    ) as call:
+        legacy_api_transplants.post(
+            phab,
+            user,
+            {"landing_path": [{"revision_id": f"D{r1['id']}", "diff_id": d1["id"]}]},
+        )
+
+    project_searches = [
+        conduit_call.kwargs.get("constraints", {})
+        for conduit_call in call.call_args_list
+        if conduit_call.args[0] == "project.search"
+    ]
+    assert any(
+        reviewer_group["phid"] in constraints.get("phids", [])
+        for constraints in project_searches
+    ), "The projects cached by the stack page should be fetched again."
+    assert not any(
+        SEC_PROJ_SLUG in constraints.get("slugs", [])
+        for constraints in project_searches
+    ), "Project PHIDs never change, so they should be read from the cache."
 
 
 # bug 1893453.
