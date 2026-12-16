@@ -282,8 +282,7 @@ class LandingJob(BaseJob):
 
     def add_revisions(self, revisions: list[Revision]):
         """Associate a list of revisions with job."""
-        for revision in revisions:
-            self.unsorted_revisions.add(revision)
+        self.unsorted_revisions.add(*revisions)
 
     def sort_revisions(self, revisions: list[Revision]):
         """Sort the associated revisions based on provided list."""

@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Callable
 
 import pytest
+from auditlog.models import LogEntry
 from django.core import mail
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
@@ -24,6 +25,7 @@ from lando.main.models import (
     PermanentFailureException,
     Repo,
     RevisionLandingJob,
+    add_revisions_to_job,
 )
 from lando.main.models.configuration import (
     ConfigurationKey,
@@ -1796,6 +1798,32 @@ def test_landing_job_association_queries_do_not_grow_with_stack(
         return len(queries)
 
     assert count_queries(range(1, 3)) == count_queries(range(3, 7))
+
+
+@pytest.mark.django_db
+def test_landing_job_add_revisions_logs_every_revision(
+    create_patch_revision,
+    repo_mc,
+):
+    job = LandingJob.objects.create(
+        status=JobStatus.SUBMITTED,
+        requester_email="test@example.com",
+        target_repo=repo_mc(SCMType.GIT),
+    )
+    revisions = [create_patch_revision(number) for number in (1, 2, 3)]
+
+    add_revisions_to_job(revisions, job)
+
+    added = [
+        entry.changes_dict["unsorted_revisions"]["objects"]
+        for entry in LogEntry.objects.get_for_object(job)
+        if "unsorted_revisions" in entry.changes_dict
+    ]
+    assert len(added) == 1, "Adding the revisions should be logged once."
+    assert sorted(added[0]) == sorted(str(revision) for revision in revisions), (
+        "The log entry should list every revision added to the job."
+    )
+    assert list(job.revisions.all()) == revisions
 
 
 @pytest.mark.django_db
