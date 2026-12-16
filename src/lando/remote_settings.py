@@ -6,6 +6,7 @@ from lando.settings import *  # noqa: F403
 CACHES = {
     "default": {
         "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+        "OPTIONS": {"MAX_ENTRIES": 10000},
     },
     "db": {
         "BACKEND": "django.core.cache.backends.db.DatabaseCache",
