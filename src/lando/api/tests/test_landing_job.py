@@ -3,7 +3,7 @@ from unittest import mock
 
 import pytest
 
-from lando.main.models import JobStatus, LandingJob, Repo
+from lando.main.models import JobStatus, LandingBatch, LandingJob, Repo
 from lando.main.scm import SCMType
 
 
@@ -24,39 +24,37 @@ def landing_job(repo_mc):
     return _landing_job
 
 
+@pytest.mark.parametrize(
+    "status,batch,end_status,response_code",
+    [
+        (JobStatus.CREATED, False, JobStatus.CANCELLED, 200),
+        (JobStatus.CREATED, True, JobStatus.CANCELLED, 200),
+        (JobStatus.SUBMITTED, False, JobStatus.CANCELLED, 200),
+        (JobStatus.SUBMITTED, True, JobStatus.SUBMITTED, 400),
+        (JobStatus.DEFERRED, False, JobStatus.CANCELLED, 200),
+        (JobStatus.DEFERRED, True, JobStatus.DEFERRED, 400),
+    ],
+)
 @pytest.mark.django_db
-def test_cancel_landing_job_cancels_when_submitted(
-    authenticated_client, user, landing_job
+def test_cancel_landing_job_cancels_when_created_submitted_deferred(
+    status, batch, end_status, response_code, authenticated_client, user, landing_job
 ):
     """Test happy path; cancelling a job that has not started yet."""
-    job = landing_job(JobStatus.SUBMITTED, requester_email=user.email)
+    job = landing_job(status, requester_email=user.email)
+    if batch:
+        job.batch = LandingBatch.objects.create()
+        job.save()
+
     response = authenticated_client.put(
         f"/landing_jobs/{job.id}/",
         json.dumps({"status": JobStatus.CANCELLED.value}),
     )
 
-    assert response.status_code == 200
-    assert response.json()["id"] == job.id
+    assert response.status_code == response_code
+    if response.status_code == 200:
+        assert response.json()["id"] == job.id
     job.refresh_from_db()
-    assert job.status == JobStatus.CANCELLED
-
-
-@pytest.mark.django_db
-def test_cancel_landing_job_cancels_when_deferred(
-    authenticated_client, user, landing_job, mock_permissions
-):
-    """Test happy path; cancelling a job that has been deferred."""
-    job = landing_job(JobStatus.DEFERRED, requester_email=user.email)
-    response = authenticated_client.put(
-        f"/landing_jobs/{job.id}/",
-        json.dumps({"status": JobStatus.CANCELLED.value}),
-        permissions=mock_permissions,
-    )
-
-    assert response.status_code == 200
-    assert response.json()["id"] == job.id
-    job.refresh_from_db()
-    assert job.status == JobStatus.CANCELLED
+    assert job.status == end_status
 
 
 @pytest.mark.django_db
@@ -311,3 +309,67 @@ def test_revision_landings_view_rejects_malformed_revision_ids(client, revision_
         "Revision IDs must be of the form `D<integer>`"
         in response.json()["errors"]["revision_id"][0]
     )
+
+
+@pytest.mark.django_db
+def test__LandingBatch__unsubmit_jobs():
+    """A batch with mixed statuses only reverts SUBMITTED jobs back to CREATED."""
+    batch = LandingBatch.objects.create()
+    job1 = LandingJob.objects.create(status=JobStatus.LANDED, batch=batch)
+    job2 = LandingJob.objects.create(status=JobStatus.IN_PROGRESS, batch=batch)
+    job3 = LandingJob.objects.create(status=JobStatus.SUBMITTED, batch=batch)
+
+    result = batch.unsubmit_jobs()
+    assert result == [job3.pk]
+
+    job1.refresh_from_db()
+    job2.refresh_from_db()
+    job3.refresh_from_db()
+
+    assert job1.status == JobStatus.LANDED
+    assert job2.status == JobStatus.IN_PROGRESS
+    assert job3.status == JobStatus.CREATED
+
+    assert job1.batch == batch
+    assert job2.batch == batch
+    assert not job3.batch
+
+
+@pytest.mark.parametrize(
+    "job_status",
+    (
+        JobStatus.CREATED,
+        JobStatus.SUBMITTED,
+        JobStatus.IN_PROGRESS,
+        JobStatus.DEFERRED,
+        JobStatus.FAILED,
+        JobStatus.LANDED,
+        JobStatus.CANCELLED,
+        JobStatus.ABORTED,
+        JobStatus.WAITING,
+    ),
+)
+@pytest.mark.django_db
+def test__LandingBatch__unsubmit_jobs_all_same(job_status):
+    """For any job status except "SUBMITTED", jobs should remain the same.
+
+    SUBMITTED jobs get reverted back to CREATED, and their batch ID gets reset.
+    """
+    batch = LandingBatch.objects.create()
+    jobs = []
+    for _i in range(3):
+        jobs.append(LandingJob.objects.create(status=job_status, batch=batch))
+
+    batch.unsubmit_jobs()
+
+    for job in jobs:
+        job.refresh_from_db()
+
+    if job_status != JobStatus.SUBMITTED:
+        for job in jobs:
+            assert job.status == job_status
+            assert job.batch == batch
+    else:
+        for job in jobs:
+            assert job.status == JobStatus.CREATED
+            assert not job.batch

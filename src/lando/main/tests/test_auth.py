@@ -4,6 +4,7 @@ import pytest
 from django.contrib.auth.models import AnonymousUser, Group, User
 from django.http import HttpResponse
 
+from lando.headless_api.models.tokens import ApiToken
 from lando.main.auth import (
     CONDUIT_ADMIN_GROUP_NAME,
     LandoOIDCAuthenticationBackend,
@@ -117,3 +118,19 @@ def test_user_is_conduit_admin_anonymous():
     assert user_is_conduit_admin(AnonymousUser()) is False, (
         "An unauthenticated user should not be a Conduit admin."
     )
+
+
+@pytest.mark.django_db
+def test__APITokenAuthenticationBackend(client):
+    response = client.get("/api/batch/1", headers={"Authorization": "bearer 1234567"})
+    assert response.wsgi_request.user.is_anonymous
+
+    user = User.objects.create_user("testuser")
+    token = "a" * 128
+    ApiToken.objects.create(
+        user=user,
+        **ApiToken._get_token_parts(token),
+    )
+
+    response = client.get("/api/batch/1", headers={"Authorization": f"bearer {token}"})
+    assert response.wsgi_request.user == user

@@ -14,7 +14,7 @@ from django.template.loader import render_to_string
 from django.template.response import TemplateResponse
 from django.urls import resolve
 
-from lando.main.auth import user_is_conduit_admin
+from lando.main.auth import get_bearer_token, user_is_conduit_admin
 from lando.main.models import ConfigurationKey, ConfigurationVariable
 from lando.utils.phabricator import (
     PhabricatorAPIException,
@@ -233,6 +233,34 @@ class PhabricatorTokenAuthenticationMiddleware:
         if key in request.META:
             phabricator_token = request.META.get(key)
             user = authenticate(request, phabricator_token=phabricator_token)
+            if user:
+                request.user = user
+
+        return self.get_response(request)
+
+
+class APITokenAuthenticationMiddleware:
+    """If a bearer token is present and the endpoint is allowed, attempt to authenticate."""
+
+    def __init__(self, get_response: Callable[[HttpRequest], HttpResponse]):
+        self.get_response = get_response
+
+    def __call__(self, request: HttpRequest) -> HttpResponse:
+        allowed_namespaces = []
+        allowed_url_names = ["batch"]
+        if (
+            resolve(request.path).namespace not in allowed_namespaces
+            and resolve(request.path).url_name not in allowed_url_names
+        ) or "HTTP_AUTHORIZATION" not in request.META:
+            return self.get_response(request)
+
+        try:
+            token_string = get_bearer_token(request)
+        except ValueError:
+            return self.get_response(request)
+
+        if token_string:
+            user = authenticate(request, token_string=token_string)
             if user:
                 request.user = user
 

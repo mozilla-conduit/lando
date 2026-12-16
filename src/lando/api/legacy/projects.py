@@ -12,6 +12,7 @@ logger = logging.getLogger(__name__)
 
 SEC_PROJ_SLUG = "secure-revision"
 CHECKIN_PROJ_SLUG = "check-in_needed"
+TICK_TOCK_PROJ_SLUG = "tick-tock"
 
 # Testing tag slugs. Revisions need one of these tags to remove the respective warnings.
 TESTING_TAG_PROJ_SLUGS = (
@@ -111,6 +112,11 @@ def get_secure_project_phid(phabricator: PhabricatorClient) -> Optional[str]:
 def get_checkin_project_phid(phabricator: PhabricatorClient) -> Optional[str]:
     """Return a phid for the project indicating check-in is needed."""
     return get_project_phid(CHECKIN_PROJ_SLUG, phabricator)
+
+
+def get_tick_tock_project_phid(phabricator: PhabricatorClient) -> Optional[str]:
+    """Return a phid for the project marking secure revisions as tick-tock."""
+    return get_project_phid(TICK_TOCK_PROJ_SLUG, phabricator)
 
 
 def get_testing_policy_phid(phabricator: PhabricatorClient) -> Optional[str]:
