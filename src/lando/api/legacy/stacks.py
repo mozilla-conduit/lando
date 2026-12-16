@@ -5,6 +5,7 @@ from collections.abc import (
 )
 
 import networkx as nx
+import rs_parsepatch
 from django.core.cache import cache
 
 from lando.main.models import Repo
@@ -409,3 +410,46 @@ def get_landable_repos_for_revision_data(
         if phid in revision_data.repositories
     }
     return {phid: repo for phid, repo in repos.items() if repo}
+
+
+@marker("get_raw_diff_by_id", "{diff_id}")
+def get_raw_diff_by_id(phab: PhabricatorClient, diff_id: int) -> str:
+    """Get a `differential.rawdiff` response for the given diff ID.
+
+    Handles retrieving and setting responses from Phabricator in the cache.
+    """
+    # Check for data in the cache.
+    cache_key = f"raw_diff_{diff_id}"
+    if cache.has_key(cache_key):
+        return cache.get(cache_key)
+
+    # Request data from Phabricator and set in the cache.
+    raw_diff = phab.call_conduit("differential.getrawdiff", diffID=diff_id)
+
+    cache.set(cache_key, raw_diff)
+    return raw_diff
+
+
+@marker("get_parsed_diffs")
+def get_parsed_diffs(
+    phab: PhabricatorClient, stack_data: RevisionData
+) -> dict[int, dict]:
+    """Return a mapping of diff PHID to `rs-parsepatch` parsed `diff --git` content."""
+    raw_diffs = {}
+
+    # Get the latest diffs for each revision.
+    latest_diffs = [
+        stack_data.diffs[phab.expect(revision, "fields", "diffPHID")]
+        for revision in stack_data.revisions.values()
+    ]
+
+    for diff in latest_diffs:
+        diff_id = phab.expect(diff, "id")
+
+        raw_diffs[diff_id] = get_raw_diff_by_id(phab, diff_id)
+
+    with marker("rs_parsepatch.get_diffs"):
+        return {
+            diff_id: rs_parsepatch.get_diffs(diff)
+            for diff_id, diff in raw_diffs.items()
+        }
