@@ -5,7 +5,7 @@ import logging
 import posixpath
 import re
 from io import StringIO
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 
 from django.core.handlers.wsgi import WSGIRequest
 from django.db import transaction
@@ -15,7 +15,7 @@ from ninja import (
 )
 from ninja.responses import codes_4xx
 from ninja.security import HttpBearer
-from pydantic import AfterValidator, Field, TypeAdapter
+from pydantic import AfterValidator, Field, TypeAdapter, model_validator
 
 from lando.headless_api.models.automation_job import (
     AutomationAction,
@@ -61,24 +61,25 @@ def reject_cli_flags(value: str) -> str:
 
 SafeGitRef = Annotated[str, AfterValidator(reject_cli_flags)]
 
-REVERT_REASON_RE = re.compile(
-    r"for causing [A-Za-z0-9_\-() ]+ failures(?: in (?P<test_path>[A-Za-z0-9_\-./]+))?"
-)
+FAILED_TASK_TYPE_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9_\-() ]*[A-Za-z0-9)])?$")
+FAILED_TEST_PATH_RE = re.compile(r"^/?[A-Za-z0-9_][A-Za-z0-9_\-./]*$")
 
 
-def validate_revert_reason(value: str) -> str:
-    """Accept only `for causing <task> failures[ in <test path>]`."""
-    match = REVERT_REASON_RE.fullmatch(value)
-    if not match:
-        raise ValueError(
-            f"Invalid reason {value!r}: must be `for causing <task> failures`, "
-            "optionally followed by ` in <test path>`."
-        )
-    test_path = match["test_path"]
-    if test_path and (
-        posixpath.normpath(test_path) != test_path or ".." in test_path.split("/")
+def validate_failed_task_type(value: str) -> str:
+    """Accept a task type such as `xpcshell` or `mochitest-browser-chrome (tier 2)`."""
+    if not FAILED_TASK_TYPE_RE.fullmatch(value):
+        raise ValueError(f"Invalid failed task type {value!r}.")
+    return value
+
+
+def validate_failed_test_path(value: str) -> str:
+    """Accept a normalised relative test path, or a wpt path starting with `/`."""
+    if (
+        not FAILED_TEST_PATH_RE.fullmatch(value)
+        or posixpath.normpath(value) != value
+        or ".." in value.split("/")
     ):
-        raise ValueError(f"Invalid test path {test_path!r} in reason.")
+        raise ValueError(f"Invalid failed test path {value!r}.")
     return value
 
 
@@ -319,7 +320,29 @@ class RevertAction(Schema):
     commit: Annotated[
         str, Field(min_length=40, max_length=40, pattern=r"^[0-9a-fA-F]{40}$")
     ]
-    reason: Annotated[str, AfterValidator(validate_revert_reason)] | None = None
+    failed_task_type: (
+        Annotated[str, AfterValidator(validate_failed_task_type)] | None
+    ) = None
+    failed_test_path: (
+        Annotated[str, AfterValidator(validate_failed_test_path)] | None
+    ) = None
+
+    @model_validator(mode="after")
+    def check_test_path_has_task_type(self) -> Self:
+        """Reject a `failed_test_path` with no `failed_task_type` to attach it to."""
+        if self.failed_test_path and not self.failed_task_type:
+            raise ValueError("`failed_test_path` needs a `failed_task_type`.")
+        return self
+
+    @property
+    def reason(self) -> str | None:
+        """Build the revert subject suffix from the failure it caused."""
+        if not self.failed_task_type:
+            return None
+        reason = f"for causing {self.failed_task_type} failures"
+        if self.failed_test_path:
+            reason += f" in {self.failed_test_path}"
+        return reason
 
     def process(
         self, job: AutomationJob, repo: Repo, scm: AbstractSCM, index: int

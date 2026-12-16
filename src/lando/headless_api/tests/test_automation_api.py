@@ -580,15 +580,14 @@ def run_revert_job(
     _user, token = headless_user
 
     def _run_revert_job(
-        targets: list[str],
-        check_errors: tuple[str, ...] = (),
-        reason: str | None = None,
+        targets: list[str], check_errors: tuple[str, ...] = (), **fields: str
     ):
-        extra = {"reason": reason} if reason else {}
         response = client.post(
             f"/api/repo/{revert_repo.name}",
             data={
-                "actions": [{"action": "revert", "commit": t, **extra} for t in targets]
+                "actions": [
+                    {"action": "revert", "commit": t, **fields} for t in targets
+                ]
             },
             content_type="application/json",
             headers={"Authorization": f"Bearer {token}"},
@@ -653,7 +652,9 @@ def test_automation_revert_lands(
 @pytest.mark.django_db
 def test_automation_revert_reason(revert_repo, commit_contents, run_revert_job):
     shas = commit_contents(["base\n", "broken\n"])
-    job, _checks = run_revert_job([shas[1]], reason="for causing bc failures")
+    job, _checks = run_revert_job(
+        [shas[1]], failed_task_type="xpcshell", failed_test_path="dom/test/test_a.js"
+    )
     assert job.status == JobStatus.LANDED, job.error
     assert (
         subprocess.check_output(
@@ -661,21 +662,9 @@ def test_automation_revert_reason(revert_repo, commit_contents, run_revert_job):
             cwd=revert_repo.pull_path,
             text=True,
         ).strip()
-        == 'Revert "Bug 123 - Startup change" for causing bc failures'
+        == 'Revert "Bug 123 - Startup change" '
+        "for causing xpcshell failures in dom/test/test_a.js"
     )
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("reason", ["", "for causing\nfailures"])
-def test_automation_revert_invalid_reason(client, headless_user, revert_repo, reason):
-    _user, token = headless_user
-    response = client.post(
-        f"/api/repo/{revert_repo.name}",
-        data={"actions": [{"action": "revert", "commit": "a" * 40, "reason": reason}]},
-        content_type="application/json",
-        headers={"Authorization": f"Bearer {token}"},
-    )
-    assert response.status_code == 422, response.content
 
 
 @pytest.mark.django_db

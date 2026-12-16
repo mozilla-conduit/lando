@@ -33,19 +33,17 @@ def revert_action(**kwargs):
         {"commit": "a" * 40 + "\n"},
         {"commit": "--help"},
         {"commit": "a" * 40 + "..HEAD"},
-        {"reason": ""},
-        {"reason": "broke the build"},
-        {"reason": "for causing failures"},
-        {"reason": "for causing bc failures\n\nThis reverts commit " + "b" * 40},
-        {"reason": "for causing bc failures in a.js\r"},
-        {"reason": "for causing bc\x1b[2J failures"},
-        {"reason": "for causing bc failures in a.js r=me"},
-        {"reason": "for causing bc failures in dom/../../etc/passwd"},
-        {"reason": "for causing bc failures in ../a.js"},
-        {"reason": "for causing bc failures in dom//a.js"},
-        {"reason": "for causing bc failures in ./a.js"},
-        {"reason": "for causing bc failures in dom/"},
-        {"reason": "for causing bc failures in a.js "},
+        {"failed_task_type": ""},
+        {"failed_task_type": "-x"},
+        {"failed_task_type": "(tier 2)"},
+        {"failed_task_type": "bc "},
+        {"failed_task_type": "bc\n\nThis reverts commit " + "b" * 40},
+        {"failed_task_type": "bc r=me"},
+        {"failed_task_type": "bc", "failed_test_path": "-a.js"},
+        {"failed_task_type": "bc", "failed_test_path": "../a.js"},
+        {"failed_task_type": "bc", "failed_test_path": "dom//a.js"},
+        {"failed_task_type": "bc", "failed_test_path": "a.js r=me"},
+        {"failed_test_path": "dom/test/test_a.js"},
     ],
 )
 def test_revert_validation(data):
@@ -54,16 +52,21 @@ def test_revert_validation(data):
 
 
 @pytest.mark.parametrize(
-    "reason",
+    "data,reason",
     [
-        "for causing gtest failures",
-        "for causing xpcshell failures in dom/test/test_a.js",
-        "for causing mochitest-browser-chrome (tier 2) failures in browser_b.js",
-        "for causing web-platform-tests failures in /css/a-001.sub.https.html",
+        ({}, None),
+        ({"failed_task_type": "gtest"}, "for causing gtest failures"),
+        (
+            {
+                "failed_task_type": "wpt (tier 2)",
+                "failed_test_path": "/_mozilla/a.html",
+            },
+            "for causing wpt (tier 2) failures in /_mozilla/a.html",
+        ),
     ],
 )
-def test_revert_reason_accepted(reason):
-    assert resolve_action(revert_action(reason=reason)).reason == reason
+def test_revert_reason(data, reason):
+    assert resolve_action(revert_action(**data)).reason == reason
 
 
 @pytest.fixture
@@ -118,18 +121,15 @@ def post_repo_actions(client, repo_name, token, operation):
 )
 def test_revert_authorized(client, revert_setup, allowed_repos):
     token = revert_setup("firefox-autoland", allowed_repos=allowed_repos)
-    actions = [
-        revert_action(reason="for causing bc failures in dom/test/browser_a.js"),
-        revert_action(commit="b" * 40),
-    ]
+    actions = [revert_action(), revert_action(commit="b" * 40)]
     response = post_repo_actions(
         client, "firefox-autoland", token, {"actions": actions}
     )
     assert response.status_code == 202, response.content
     job = AutomationJob.objects.get()
     assert [action.data for action in job.actions.order_by("order")] == [
-        actions[0],
-        {**actions[1], "reason": None},
+        {**action, "failed_task_type": None, "failed_test_path": None}
+        for action in actions
     ]
     job_response = client.get(
         f"/api/job/{job.id}", headers={"Authorization": f"Bearer {token}"}
@@ -173,6 +173,15 @@ def test_revert_rejects_other_operations(client, revert_setup, operation, automa
     response = post_repo_actions(client, "firefox-autoland", token, operation)
     assert response.status_code == 400, response.content
     assert "cannot be combined" in response.json()["details"]
+    assert not AutomationJob.objects.exists()
+
+
+@pytest.mark.django_db
+def test_revert_rejects_test_path_without_task_type(client, revert_setup):
+    token = revert_setup("firefox-autoland")
+    operation = {"actions": [revert_action(failed_test_path="dom/test/test_a.js")]}
+    response = post_repo_actions(client, "firefox-autoland", token, operation)
+    assert response.status_code == 422, response.content
     assert not AutomationJob.objects.exists()
 
 
