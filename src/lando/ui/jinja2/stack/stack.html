@@ -34,6 +34,9 @@
                         <tr class="StackPage-revision{% if series and phid in series %} StackPage-revision-in-series{% endif %}{% if phid in landable %} StackPage-revision-in-landable{% endif %}{% if revision['status']['closed'] %} StackPage-revision-is-closed{% endif %}">
                             <td class="StackPage-revision-land">
                                 {% if phid in landable %}
+                                    {% if prefetch[phid] | default(False) %}
+                                        <link rel="prefetch" href="/{{ revision['id'] }}/" />
+                                    {% endif %}
                                     <input class="StackPage-revision-land-radio"
                                            id="{{ revision['id'] }}"
                                            name="tip"
