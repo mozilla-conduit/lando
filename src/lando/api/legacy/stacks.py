@@ -55,6 +55,8 @@ REVISION_ATTACHMENTS = {"reviewers": True, "reviewers-extra": True, "projects": 
 
 RevisionData = namedtuple("RevisionData", ("revisions", "diffs", "repositories"))
 
+REPOSITORY_CACHE_TIMEOUT = 5 * 60
+
 
 @marker("request_extended_revision_data")
 def request_extended_revision_data(
@@ -84,18 +86,24 @@ def request_extended_revision_data(
     repo_phids = [phab.expect(r, "fields", "repositoryPHID") for r in revs.values()] + [
         phab.expect(d, "fields", "repositoryPHID") for d in diffs.values()
     ]
-    repo_phids = {phid for phid in repo_phids if phid is not None}
-    if repo_phids:
-        repos = phab.call_conduit(
+
+    def fetch(phids: list[str]) -> dict[str, dict]:
+        repos = phab.call_conduit_collated(
             "diffusion.repository.search",
             attachments={"projects": True},
-            constraints={"phids": list(repo_phids)},
-            limit=len(repo_phids),
+            constraints={"phids": phids},
         )
-        phab.expect(repos, "data", len(repo_phids) - 1)
-        repos = result_list_to_phid_dict(phab.expect(repos, "data"))
-    else:
-        repos = {}
+        phab.expect(repos, "data", len(phids) - 1)
+        return result_list_to_phid_dict(phab.expect(repos, "data"))
+
+    repos = get_or_fetch_many(
+        {
+            phid: f"repository_{phab.viewer_key}_{phid}"
+            for phid in sorted({phid for phid in repo_phids if phid is not None})
+        },
+        fetch,
+        timeout=REPOSITORY_CACHE_TIMEOUT,
+    )
 
     return RevisionData(revs, diffs, repos)
 

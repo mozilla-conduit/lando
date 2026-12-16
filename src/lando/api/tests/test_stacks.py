@@ -1250,3 +1250,24 @@ def test_project_search_cached_per_viewer(phabdouble, locmem_cache):
     assert [c.args[0] for c in call.call_args_list].count("project.search") == 2, (
         "Projects should be cached for each viewer separately."
     )
+
+
+def test_request_extended_revision_data_caches_repositories_per_viewer(
+    phabdouble, locmem_cache
+):
+    revision = phabdouble.revision(repo=phabdouble.repo())
+    phab = phabdouble.get_phabricator_client()
+    other_viewer = phabdouble.get_phabricator_client()
+    other_viewer.api_token = "api-other-viewer"
+
+    with mock.patch.object(
+        PhabricatorClient, "call_conduit", wraps=PhabricatorClient.call_conduit
+    ) as call:
+        first = request_extended_revision_data(phab, [revision["phid"]])
+        second = request_extended_revision_data(phab, [revision["phid"]])
+        request_extended_revision_data(other_viewer, [revision["phid"]])
+
+    assert second.repositories == first.repositories
+    assert [c.args[0] for c in call.call_args_list].count(
+        "diffusion.repository.search"
+    ) == 2, "Repositories should be cached for each viewer separately."
