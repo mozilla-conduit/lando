@@ -1056,6 +1056,110 @@ def test_integrated_transplant_failed_reviewer_lookup_saves_no_revision(
     )
 
 
+@pytest.mark.django_db(transaction=True)
+def test_integrated_transplant_failed_revision_save_saves_no_revision(
+    app,
+    user,
+    phabdouble,
+    release_management_project,
+    needs_data_classification_project,
+    register_codefreeze_uri,
+    mocked_repo_config,
+):
+    landing_path = new_landing_stack(phabdouble, 3)
+    phab = phabdouble.get_phabricator_client()
+    save_revision = legacy_api_transplants.save_revision_from_raw_diff
+    saved = []
+
+    def fail_on_last(*args, **kwargs):
+        if len(saved) == 2:
+            raise RuntimeError("Saving failed.")
+        saved.append(save_revision(*args, **kwargs))
+        return saved[-1]
+
+    with (
+        mock.patch.object(
+            legacy_api_transplants, "save_revision_from_raw_diff", fail_on_last
+        ),
+        pytest.raises(RuntimeError),
+    ):
+        legacy_api_transplants.post(phab, user, {"landing_path": landing_path})
+
+    assert len(saved) == 2
+    assert not Revision.objects.exists(), (
+        "The revisions saved before a failure should be rolled back."
+    )
+
+
+@pytest.mark.django_db(transaction=True)
+def test_integrated_transplant_failed_job_assembly_saves_no_job(
+    app,
+    user,
+    phabdouble,
+    release_management_project,
+    needs_data_classification_project,
+    register_codefreeze_uri,
+    mocked_repo_config,
+):
+    landing_path = new_landing_stack(phabdouble, 2)
+    phab = phabdouble.get_phabricator_client()
+
+    with (
+        mock.patch.object(
+            legacy_api_transplants,
+            "add_revisions_to_job",
+            side_effect=RuntimeError("Adding failed."),
+        ),
+        pytest.raises(RuntimeError),
+    ):
+        legacy_api_transplants.post(phab, user, {"landing_path": landing_path})
+
+    assert not LandingJob.objects.exists(), (
+        "A failure while filling in the landing job should leave no job behind."
+    )
+    assert not Revision.objects.exists(), (
+        "A failure while filling in the landing job should roll back its revisions."
+    )
+
+
+@pytest.mark.django_db(transaction=True)
+def test_integrated_transplant_saves_revisions_under_table_lock(
+    app,
+    user,
+    phabdouble,
+    release_management_project,
+    needs_data_classification_project,
+    register_codefreeze_uri,
+    mocked_repo_config,
+):
+    landing_path = new_landing_stack(phabdouble, 2)
+    phab = phabdouble.get_phabricator_client()
+    save_revision = legacy_api_transplants.save_revision_from_raw_diff
+    locked = []
+
+    def save_under_lock(*args, **kwargs):
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT count(*) FROM pg_locks WHERE relation = %s::regclass "
+                "AND mode = 'ShareRowExclusiveLock' AND granted",
+                [LandingJob._meta.db_table],
+            )
+            locked.append(cursor.fetchone()[0] == 1)
+        return save_revision(*args, **kwargs)
+
+    with mock.patch.object(
+        legacy_api_transplants, "save_revision_from_raw_diff", save_under_lock
+    ):
+        _result, status_code = legacy_api_transplants.post(
+            phab, user, {"landing_path": landing_path}
+        )
+
+    assert status_code == 202
+    assert locked == [True, True], (
+        "The revisions should be saved while the landing job table is locked."
+    )
+
+
 # bug 1893453.
 @pytest.mark.django_db(transaction=True)
 def test_integrated_transplant_simple_stack_saves_data_in_db(

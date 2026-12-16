@@ -5,6 +5,7 @@ from typing import Any
 import kombu
 from django.conf import settings
 from django.contrib.auth.models import User
+from django.db import transaction
 from django.utils import timezone
 
 from lando.api.legacy.commit_message import format_commit_message
@@ -332,7 +333,6 @@ def post(phab: PhabricatorClient, user: User, data: dict) -> tuple[dict[str, int
         for member in release_managers["attachments"]["members"]["members"]
     }
 
-    lando_revisions = []
     approved_by = get_approved_by_ids(
         phab,
         {
@@ -347,6 +347,7 @@ def post(phab: PhabricatorClient, user: User, data: dict) -> tuple[dict[str, int
     )
 
     # Build the patches to land.
+    patches = []
     for revision, diff in to_land:
         reviewers = get_collated_reviewers(revision)
         accepted_reviewers = reviewers_for_commit_message(
@@ -376,15 +377,7 @@ def post(phab: PhabricatorClient, user: User, data: dict) -> tuple[dict[str, int
             flags,
         )[1]
 
-        lando_revision = save_revision_from_raw_diff(
-            revision["id"],
-            diff,
-            commit_message,
-            raw_diffs.pop(PhabricatorClient.expect(diff, "id")),
-            mailbox=mailbox if diff_has_disallowed_author(diff) else None,
-        )
-
-        lando_revisions.append(lando_revision)
+        patches.append((revision, diff, commit_message))
 
     ldap_username = user.email
 
@@ -393,8 +386,11 @@ def post(phab: PhabricatorClient, user: User, data: dict) -> tuple[dict[str, int
             "This stack was submitted for landing by another user at the same time."
         ]
     )
-    stack_ids = [revision.revision_id for revision in lando_revisions]
-    with LandingJob.lock_table():
+    stack_ids = [revision["id"] for revision, _diff in to_land]
+    # The transaction holds the table lock until it commits, so a concurrent
+    # request for the same stack waits here, then finds this job and is
+    # rejected before it can overwrite the revisions this job lands.
+    with transaction.atomic(), LandingJob.lock_table():
         if (
             LandingJob.revisions_query(stack_ids)
             .filter(
@@ -407,6 +403,17 @@ def post(phab: PhabricatorClient, user: User, data: dict) -> tuple[dict[str, int
         ):
             submitted_assessment.raise_if_blocked_or_unacknowledged(None)
 
+        lando_revisions = [
+            save_revision_from_raw_diff(
+                revision["id"],
+                diff,
+                commit_message,
+                raw_diffs.pop(PhabricatorClient.expect(diff, "id")),
+                mailbox=mailbox if diff_has_disallowed_author(diff) else None,
+            )
+            for revision, diff, commit_message in patches
+        ]
+
         # Trigger a local transplant
         job = LandingJob(
             requester_email=ldap_username,
@@ -414,21 +421,20 @@ def post(phab: PhabricatorClient, user: User, data: dict) -> tuple[dict[str, int
             **extra_job_options,
         )
         job.save()
+        add_revisions_to_job(lando_revisions, job)
+        logger.info(f"Setting {approved_by} reviewer data on each revision.")
+        now = timezone.now()
+        for revision in lando_revisions:
+            revision.data = {"approved_by": approved_by[revision.revision_id]}
+            revision.updated_at = now
+        Revision.objects.bulk_update(lando_revisions, ["data", "updated_at"])
 
-    add_revisions_to_job(lando_revisions, job)
-    logger.info(f"Setting {approved_by} reviewer data on each revision.")
-    now = timezone.now()
-    for revision in lando_revisions:
-        revision.data = {"approved_by": approved_by[revision.revision_id]}
-        revision.updated_at = now
-    Revision.objects.bulk_update(lando_revisions, ["data", "updated_at"])
-
-    # Submit landing job.
-    # Held jobs are landed later by the security team, so they stay CREATED.
-    if not do_not_submit:
-        job.status = JobStatus.SUBMITTED
-    job.set_landed_revision_diffs()
-    job.save()
+        # Submit landing job.
+        # Held jobs are landed later by the security team, so they stay CREATED.
+        if not do_not_submit:
+            job.status = JobStatus.SUBMITTED
+        job.set_landed_revision_diffs()
+        job.save()
 
     logger.info(f"New landing job {job.id} created for {landing_repo.tree} repo.")
 
