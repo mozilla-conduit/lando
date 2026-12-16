@@ -29,10 +29,8 @@ from lando.api.legacy.revisions import (
     serialize_status,
 )
 from lando.api.legacy.stacks import (
-    REVISION_ATTACHMENTS,
     RevisionStack,
-    build_stack_graph,
-    request_extended_revision_data,
+    fetch_stack,
 )
 from lando.api.legacy.transplants import (
     StackAssessmentState,
@@ -69,20 +67,8 @@ def get_with_assessment_state(
     landing request without fetching the stack again.
     """
     prefetch_landing_check_project_phids(phab)
-    revision = phab.call_conduit(
-        "differential.revision.search",
-        constraints={"ids": [revision_id]},
-        attachments=REVISION_ATTACHMENTS,
-    )
-    revision = phab.single(revision, "data", none_when_empty=True)
-    if revision is None:
-        raise Http404(HTTP_404_STRING)
-
-    nodes, edges = build_stack_graph(revision)
     try:
-        stack_data = request_extended_revision_data(
-            phab, list(nodes), fetched_revision=revision
-        )
+        stack_data, edges = fetch_stack(phab, revision_id)
     except ValueError:
         raise Http404(HTTP_404_STRING)
 

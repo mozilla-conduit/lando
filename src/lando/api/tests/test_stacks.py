@@ -1,6 +1,7 @@
 from unittest import mock
 
 import pytest
+from django.core.cache import cache
 from django.http import Http404
 
 from lando.api.legacy.api import stacks
@@ -12,6 +13,8 @@ from lando.api.legacy.stacks import (
     get_landable_repos_for_revision_data,
     get_revisions_by_phid,
     request_extended_revision_data,
+    single_revision,
+    stack_cache_key,
 )
 from lando.api.legacy.transplants import (
     build_stack_assessment_state,
@@ -179,7 +182,9 @@ def test_request_extended_revision_data_reuses_fetched_revision(phabdouble):
         phab, "call_conduit", wraps=phab.call_conduit
     ) as call_conduit:
         data = request_extended_revision_data(
-            phab, [revision["phid"]], fetched_revision=fetched_revision
+            phab,
+            [revision["phid"]],
+            revisions=single_revision({revision["phid"]}, fetched_revision),
         )
 
         assert data.revisions == {revision["phid"]: fetched_revision}
@@ -203,7 +208,9 @@ def test_request_extended_revision_data_multiple_revisions_ignores_fetched_revis
         phab, "call_conduit", wraps=phab.call_conduit
     ) as call_conduit:
         data = request_extended_revision_data(
-            phab, [r1["phid"], r2["phid"]], fetched_revision=fetched_revision
+            phab,
+            [r1["phid"], r2["phid"]],
+            revisions=single_revision({r1["phid"], r2["phid"]}, fetched_revision),
         )
 
         assert set(data.revisions) == {r1["phid"], r2["phid"]}
@@ -945,6 +952,75 @@ def test_integrated_stack_endpoint_fetches_release_managers_for_uplift(
     assert bool(member_lookups) is fetches_release_managers, (
         "The release managers are only needed for repositories that take uplifts."
     )
+
+
+@pytest.mark.django_db
+def test_integrated_stack_endpoint_reuses_cached_stack_revisions(
+    user,
+    phabdouble,
+    mocked_repo_config,
+    release_management_project,
+    needs_data_classification_project,
+    sec_approval_project,
+    secure_project,
+    locmem_cache,
+):
+    repo = phabdouble.repo()
+    r1 = phabdouble.revision(repo=repo)
+    r2 = phabdouble.revision(repo=repo, depends_on=[r1])
+    phab = phabdouble.get_phabricator_client()
+
+    def lookups_by_id() -> int:
+        return sum(
+            "ids" in conduit_call.kwargs.get("constraints", {})
+            for conduit_call in call.call_args_list
+            if conduit_call.args[0] == "differential.revision.search"
+        )
+
+    with mock.patch.object(phab, "call_conduit", wraps=phab.call_conduit) as call:
+        stacks.get(phab, r2["id"])
+        assert lookups_by_id() == 1
+        stacks.get(phab, r2["id"])
+        assert lookups_by_id() == 1, "The second load should reuse the stack's PHIDs."
+
+        r3 = phabdouble.revision(repo=repo, depends_on=[r2])
+        result = stacks.get(phab, r2["id"])
+        assert lookups_by_id() == 2, "A changed stack should be looked up again."
+
+    assert {revision["phid"] for revision in result["revisions"]} == {
+        r1["phid"],
+        r2["phid"],
+        r3["phid"],
+    }
+
+
+@pytest.mark.django_db
+def test_integrated_stack_endpoint_ignores_missing_cached_stack_revisions(
+    user,
+    phabdouble,
+    mocked_repo_config,
+    release_management_project,
+    needs_data_classification_project,
+    sec_approval_project,
+    secure_project,
+    locmem_cache,
+):
+    repo = phabdouble.repo()
+    r1 = phabdouble.revision(repo=repo)
+    r2 = phabdouble.revision(repo=repo, depends_on=[r1])
+    phab = phabdouble.get_phabricator_client()
+    cache.set(
+        stack_cache_key(r2["id"]),
+        sorted([r1["phid"], r2["phid"], "PHID-DREV-deleted"]),
+    )
+
+    result = stacks.get(phab, r2["id"])
+
+    assert {revision["phid"] for revision in result["revisions"]} == {
+        r1["phid"],
+        r2["phid"],
+    }, "A stack with a cached revision that cannot be found should be looked up."
+    assert cache.get(stack_cache_key(r2["id"])) == sorted([r1["phid"], r2["phid"]])
 
 
 @pytest.mark.django_db

@@ -5,6 +5,7 @@ from collections.abc import (
 )
 
 import networkx as nx
+from django.core.cache import cache
 
 from lando.main.models import Repo
 from lando.utils.cache import get_or_fetch_many
@@ -62,14 +63,14 @@ REPOSITORY_CACHE_TIMEOUT = 5 * 60
 def request_extended_revision_data(
     phab: PhabricatorClient,
     revision_phids: list[str],
-    fetched_revision: dict | None = None,
+    revisions: dict[str, dict] | None = None,
 ) -> RevisionData:
     """Return a RevisionData containing extended data for revisions.
 
     Args:
         phab: A PhabricatorClient instance.
         revision_phids: List of String PHIDs for revisions.
-        fetched_revision: Optional already fetched revision.
+        revisions: Optional already fetched PHID-keyed revisions.
 
     Returns:
         A RevisionData containing extended data for a set of revisions.
@@ -77,10 +78,7 @@ def request_extended_revision_data(
     if not revision_phids:
         return RevisionData({}, {}, {})
 
-    if len(revision_phids) == 1 and fetched_revision:
-        revs = {fetched_revision["phid"]: fetched_revision}
-    else:
-        revs = get_revisions_by_phid(phab, revision_phids)
+    revs = revisions or get_revisions_by_phid(phab, revision_phids)
     diffs = get_diffs_by_revision_phid(phab, revs)
 
     repo_phids = [phab.expect(r, "fields", "repositoryPHID") for r in revs.values()] + [
@@ -106,6 +104,60 @@ def request_extended_revision_data(
     )
 
     return RevisionData(revs, diffs, repos)
+
+
+STACK_CACHE_TIMEOUT = 24 * 60 * 60
+
+
+def stack_cache_key(revision_id: int) -> str:
+    return f"stack_phids_{revision_id}"
+
+
+@marker("fetch_stack", "D{revision_id}")
+def fetch_stack(
+    phab: PhabricatorClient, revision_id: int
+) -> tuple[RevisionData, set[tuple[str, str]]]:
+    """Fetch the stack of a revision, with the data needed to assess it.
+
+    Returns the `RevisionData` and the edges of the stack. The revisions the stack
+    had on the previous call are fetched directly, and used if the stack still has
+    exactly those revisions. Otherwise the revision is looked up first to find
+    them. Raises `ValueError` if a revision cannot be found.
+    """
+    if phids := cache.get(stack_cache_key(revision_id)):
+        try:
+            revisions = get_revisions_by_phid(phab, phids)
+        except ValueError:
+            revisions = {}
+        revision = next((r for r in revisions.values() if r["id"] == revision_id), None)
+        if revision is not None:
+            nodes, edges = build_stack_graph(revision)
+            if nodes == set(phids):
+                stack_data = request_extended_revision_data(
+                    phab, phids, revisions=revisions
+                )
+                return stack_data, edges
+
+    revision = phab.call_conduit(
+        "differential.revision.search",
+        constraints={"ids": [revision_id]},
+        attachments=REVISION_ATTACHMENTS,
+    )
+    revision = phab.single(revision, "data", none_when_empty=True)
+    if revision is None:
+        raise ValueError(f"D{revision_id} was not found.")
+
+    nodes, edges = build_stack_graph(revision)
+    stack_data = request_extended_revision_data(
+        phab, list(nodes), revisions=single_revision(nodes, revision)
+    )
+    cache.set(stack_cache_key(revision_id), sorted(nodes), STACK_CACHE_TIMEOUT)
+    return stack_data, edges
+
+
+def single_revision(nodes: set[str], revision: dict) -> dict[str, dict] | None:
+    """Return the PHID-keyed revision when it is the only one in its stack."""
+    return {revision["phid"]: revision} if len(nodes) == 1 else None
 
 
 @marker("get_revisions_by_phid")

@@ -33,6 +33,7 @@ from lando.api.legacy.stacks import (
     RevisionStack,
     build_stack_graph,
     request_extended_revision_data,
+    single_revision,
 )
 from lando.api.legacy.transplants import (
     LandingAssessmentState,
@@ -152,7 +153,7 @@ def dryrun(phab: PhabricatorClient, user: User, data: dict) -> dict[str, Any]:
     revision = _get_middle_revision_from_landing_path(phab, landing_path)
     nodes, edges = build_stack_graph(revision)
     stack_data = request_extended_revision_data(
-        phab, list(nodes), fetched_revision=revision
+        phab, list(nodes), revisions=single_revision(nodes, revision)
     )
     stack = RevisionStack(set(stack_data.revisions.keys()), edges)
     stack_state = build_stack_assessment_state(
@@ -223,7 +224,7 @@ def post(phab: PhabricatorClient, user: User, data: dict) -> tuple[dict[str, int
     revision = _get_middle_revision_from_landing_path(phab, landing_path)
     nodes, edges = build_stack_graph(revision)
     stack_data = request_extended_revision_data(
-        phab, list(nodes), fetched_revision=revision
+        phab, list(nodes), revisions=single_revision(nodes, revision)
     )
     stack = RevisionStack(set(stack_data.revisions.keys()), edges)
 
