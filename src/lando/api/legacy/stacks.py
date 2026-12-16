@@ -57,7 +57,12 @@ def get_diffs_for_revision(revision: dict, all_diffs: dict[str, dict]) -> list[d
 
 
 # Attachments needed on revisions to build a `RevisionData`.
-REVISION_ATTACHMENTS = {"reviewers": True, "reviewers-extra": True, "projects": True}
+REVISION_ATTACHMENTS = {
+    "diff-summary": True,
+    "projects": True,
+    "reviewers": True,
+    "reviewers-extra": True,
+}
 
 RevisionData = namedtuple("RevisionData", ("revisions", "diffs", "repositories"))
 
@@ -86,8 +91,13 @@ def request_extended_revision_data(
     revs = revisions or get_revisions_by_phid(phab, revision_phids)
     diffs = get_diffs_by_revision_phid(phab, revs)
 
-    repo_phids = [phab.expect(r, "fields", "repositoryPHID") for r in revs.values()] + [
-        phab.expect(d, "fields", "repositoryPHID") for d in diffs.values()
+    repo_phids = [
+        phid
+        for revision in revs.values()
+        for phid in [
+            phab.expect(revision, "fields", "repositoryPHID"),
+            *phab.expect(revision, "attachments", "diff-summary", "repositoryPHIDs"),
+        ]
     ]
 
     def fetch(phids: list[str]) -> dict[str, dict]:
@@ -249,10 +259,14 @@ def has_active_diff_commits(revision: dict, diffs: list[dict]) -> bool:
 def get_diffs_by_revision_phid(
     phab: PhabricatorClient, revisions: dict[str, dict]
 ) -> dict[str, dict]:
-    """Fetch every diff of the given PHID-keyed revisions from Phabricator.
+    """Fetch the diffs of the given PHID-keyed revisions from Phabricator.
 
-    Returns a PHID-keyed dict of diff data with the `commits` attachment. The diffs
-    are searched for `REVISIONS_PER_DIFF_SEARCH` revisions at a time, concurrently.
+    Returns a PHID-keyed dict of diff data with the `commits` attachment. Only the
+    active diff is fetched for a revision whose diffs all have the same author,
+    since the other diffs are only read for their authors and repositories, which
+    the `diff-summary` attachment of the revision gives. The diffs of the other
+    revisions are searched for `REVISIONS_PER_DIFF_SEARCH` revisions at a time,
+    concurrently.
     The diffs of a revision are cached until it is modified or its active diff
     changes, once the active diff has its commits, which moz-phab sets after
     attaching the diff. Raises `ValueError` if the active diff of a revision is
@@ -260,17 +274,35 @@ def get_diffs_by_revision_phid(
     """
 
     def fetch(phids: list[str]) -> dict[str, list[dict]]:
+        diffs_by_revision = {phid: [] for phid in phids}
+        several_authors = [
+            phid
+            for phid in phids
+            if len(
+                PhabricatorClient.expect(
+                    revisions[phid], "attachments", "diff-summary", "authorPHIDs"
+                )
+            )
+            > 1
+        ]
+        active_diffs = get_diffs_by_phid(
+            phab,
+            [
+                PhabricatorClient.expect(revisions[phid], "fields", "diffPHID")
+                for phid in phids
+                if phid not in several_authors
+            ],
+        )
         batches = [
             list(batch)
             for batch in itertools.batched(
-                phids, REVISIONS_PER_DIFF_SEARCH, strict=False
+                several_authors, REVISIONS_PER_DIFF_SEARCH, strict=False
             )
         ]
-        diffs_by_revision = {phid: [] for phid in phids}
-        for diffs in call_conduit_in_parallel(phab, search_diffs, batches):
-            for diff in diffs:
-                revision_phid = PhabricatorClient.expect(diff, "fields", "revisionPHID")
-                diffs_by_revision[revision_phid].append(diff)
+        searched = call_conduit_in_parallel(phab, search_diffs, batches)
+        for diff in [*active_diffs.values(), *itertools.chain(*searched)]:
+            revision_phid = PhabricatorClient.expect(diff, "fields", "revisionPHID")
+            diffs_by_revision[revision_phid].append(diff)
 
         if missing := [
             phid

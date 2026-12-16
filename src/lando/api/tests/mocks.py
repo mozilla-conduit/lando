@@ -1111,6 +1111,12 @@ class PhabricatorDouble:
             if attachments and attachments.get("projects"):
                 resp["attachments"]["projects"] = {"projectPHIDs": i["projectPHIDs"]}
 
+            if attachments and attachments.get("diff-summary"):
+                resp["attachments"]["diff-summary"] = {
+                    "authorPHIDs": list({d["authorPHID"]: None for d in diffs}),
+                    "repositoryPHIDs": list({d["repositoryPHID"]: None for d in diffs}),
+                }
+
             return deepcopy(resp)
 
         items = []

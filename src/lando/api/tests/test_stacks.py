@@ -238,12 +238,28 @@ def test_request_extended_revision_data_gets_all_diffs(phabdouble):
 
     first_diff = phabdouble.diff()
     revision = phabdouble.revision(diff=first_diff)
-    latest_diff = phabdouble.diff(revision=revision)
+    latest_diff = phabdouble.diff(
+        revision=revision, author=phabdouble.user(username="other")
+    )
     data = request_extended_revision_data(phab, [revision["phid"]])
 
     assert revision["phid"] in data.revisions
     assert first_diff["phid"] in data.diffs
     assert latest_diff["phid"] in data.diffs
+
+
+def test_request_extended_revision_data_single_author_gets_active_diff(phabdouble):
+    phab = phabdouble.get_phabricator_client()
+
+    first_diff = phabdouble.diff(repo=phabdouble.repo(name="old-repo"))
+    revision = phabdouble.revision(diff=first_diff, repo=phabdouble.repo())
+    latest_diff = phabdouble.diff(revision=revision)
+    data = request_extended_revision_data(phab, [revision["phid"]])
+
+    assert set(data.diffs) == {latest_diff["phid"]}, (
+        "Only the active diff of a revision with one diff author is needed."
+    )
+    assert first_diff["repositoryPHID"] in data.repositories
 
 
 def test_get_diffs_by_revision_phid_cached_per_modification(phabdouble, locmem_cache):
@@ -261,12 +277,16 @@ def test_get_diffs_by_revision_phid_cached_per_modification(phabdouble, locmem_c
 
     assert r1_latest_diff["phid"] in first
     assert second == first
+    active_diffs = {
+        phid: revision["fields"]["diffPHID"] for phid, revision in revisions.items()
+    }
     assert [
-        conduit_call.kwargs["constraints"]["revisionPHIDs"]
+        conduit_call.kwargs["constraints"]["phids"]
         for conduit_call in call.call_args_list
-    ] == [[r1["phid"], r2["phid"]], [r2["phid"]]], (
-        "Only the diffs of revisions modified since should be requested again."
-    )
+    ] == [
+        [active_diffs[r1["phid"]], active_diffs[r2["phid"]]],
+        [active_diffs[r2["phid"]]],
+    ], "Only the diffs of revisions modified since should be requested again."
 
 
 def test_get_diffs_by_revision_phid_waits_for_commits(phabdouble, locmem_cache):
@@ -286,7 +306,10 @@ def test_get_diffs_by_revision_phid_waits_for_commits(phabdouble, locmem_cache):
 
 def test_get_diffs_by_revision_phid_batches(phabdouble):
     phab = phabdouble.get_phabricator_client()
+    other = phabdouble.user(username="other")
     stack = [phabdouble.revision() for _ in range(11)]
+    for revision in stack:
+        phabdouble.diff(revision=revision, author=other)
     revisions = get_revisions_by_phid(phab, [r["phid"] for r in stack])
 
     with mock.patch.object(
@@ -298,7 +321,7 @@ def test_get_diffs_by_revision_phid_batches(phabdouble):
         len(conduit_call.kwargs["constraints"]["revisionPHIDs"])
         for conduit_call in call.call_args_list
     ) == [1, 10], "The diffs should be searched for 10 revisions at a time."
-    assert len(diffs) == len(stack)
+    assert len(diffs) == 2 * len(stack)
 
 
 def test_get_diffs_by_revision_phid_missing_active_diff(phabdouble):
@@ -307,7 +330,7 @@ def test_get_diffs_by_revision_phid_missing_active_diff(phabdouble):
     revisions = get_revisions_by_phid(phab, [revision["phid"]])
 
     with (
-        mock.patch("lando.api.legacy.stacks.search_diffs", return_value=[]),
+        mock.patch("lando.api.legacy.stacks.get_diffs_by_phid", return_value={}),
         pytest.raises(ValueError, match="active diffs"),
     ):
         get_diffs_by_revision_phid(phab, revisions)
