@@ -844,6 +844,26 @@ def test_get_landable_repos_for_revision_data(phabdouble, mocked_repo_config):
 
 
 @pytest.mark.django_db
+def test_integrated_stack_endpoint_skips_warning_checks(
+    user,
+    phabdouble,
+    mocked_repo_config,
+    release_management_project,
+    needs_data_classification_project,
+    sec_approval_project,
+    secure_project,
+):
+    r1 = phabdouble.revision(repo=phabdouble.repo())
+    phab = phabdouble.get_phabricator_client()
+    check = mock.Mock(return_value=None, __name__="warning_check")
+
+    with mock.patch("lando.api.legacy.transplants.WARNING_CHECKS", [check]):
+        stacks.get(phab, r1["id"])
+
+    check.assert_not_called()
+
+
+@pytest.mark.django_db
 def test_integrated_stack_endpoint_simple(
     user,
     phabdouble,

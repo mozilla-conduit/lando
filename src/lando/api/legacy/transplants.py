@@ -1190,7 +1190,9 @@ WARNING_CHECKS = [
 
 
 @marker("run_landing_checks")
-def run_landing_checks(stack_state: StackAssessmentState) -> StackAssessment:
+def run_landing_checks(
+    stack_state: StackAssessmentState, run_warning_checks: bool = True
+) -> StackAssessment:
     """Build a `StackAssessment` by running landing checks.
 
     Run each landing check and append the result to the `StackAssessment`.
@@ -1246,9 +1248,10 @@ def run_landing_checks(stack_state: StackAssessmentState) -> StackAssessment:
                 stack_state.stack.nodes[phid]["blocked"].append(reason)
 
     # Run revision-level warning checks.
+    warning_checks = WARNING_CHECKS if run_warning_checks else []
     for revision, diff in revision_check_pairs:
         phid = revision["phid"]
-        for check in WARNING_CHECKS:
+        for check in warning_checks:
             with marker(check.__name__, f"D{revision['id']}"):
                 reason = check(revision=revision, diff=diff, stack_state=stack_state)
 

@@ -106,7 +106,7 @@ def get_with_assessment_state(
         data_policy_review_phid,
     )
     # Run landing checks and update the stack state.
-    run_landing_checks(stack_state)
+    run_landing_checks(stack_state, run_warning_checks=False)
     landable = stack_state.landable_stack.landable_paths()
     uplift_repos = [
         name for name, repo in supported_repos.items() if repo.approval_required
