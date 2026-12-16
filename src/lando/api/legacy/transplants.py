@@ -1423,7 +1423,7 @@ def convert_path_id_to_phid(
         mapped = [
             (mapping[revision_id], diff_id) for revision_id, diff_id in landing_path
         ]
-    except IndexError:
+    except KeyError:
         raise LegacyAPIException(400, "The provided stack_data is not valid.")
 
     return mapped

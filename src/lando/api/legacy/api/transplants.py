@@ -33,7 +33,9 @@ from lando.api.legacy.revisions import (
 from lando.api.legacy.stacks import (
     REVISION_ATTACHMENTS,
     RevisionStack,
+    StackNotFound,
     build_stack_graph,
+    fetch_stack,
     get_raw_diffs,
     request_extended_revision_data,
     single_revision,
@@ -225,11 +227,10 @@ def post(phab: PhabricatorClient, user: User, data: dict) -> tuple[dict[str, int
 
     supported_repos = Repo.get_mapping()
 
-    revision = _get_middle_revision_from_landing_path(phab, landing_path)
-    nodes, edges = build_stack_graph(revision)
-    stack_data = request_extended_revision_data(
-        phab, list(nodes), revisions=single_revision(nodes, revision)
-    )
+    try:
+        stack_data, edges = fetch_stack(phab, landing_path[-1][0])
+    except StackNotFound:
+        raise LegacyAPIException(404, "Stack Not Found")
     stack = RevisionStack(set(stack_data.revisions.keys()), edges)
 
     landing_assessment = LandingAssessmentState.from_landing_path(

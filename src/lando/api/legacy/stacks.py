@@ -128,6 +128,10 @@ def request_extended_revision_data(
 STACK_CACHE_TIMEOUT = 24 * 60 * 60
 
 
+class StackNotFound(ValueError):
+    """The requested revision of a stack cannot be found."""
+
+
 def stack_cache_key(revision_id: int) -> str:
     return f"stack_phids_{revision_id}"
 
@@ -141,7 +145,8 @@ def fetch_stack(
     Returns the `RevisionData` and the edges of the stack. The revisions the stack
     had on the previous call are fetched directly, and used if the stack still has
     exactly those revisions. Otherwise the revision is looked up first to find
-    them. Raises `ValueError` if a revision cannot be found.
+    them. Raises `StackNotFound` if the requested revision or another revision of
+    its stack cannot be found, and `ValueError` if an active diff cannot be found.
     """
     if phids := cache.get(stack_cache_key(revision_id)):
         try:
@@ -164,12 +169,18 @@ def fetch_stack(
     )
     revision = phab.single(revision, "data", none_when_empty=True)
     if revision is None:
-        raise ValueError(f"D{revision_id} was not found.")
+        raise StackNotFound(f"D{revision_id} was not found.")
 
     nodes, edges = build_stack_graph(revision)
-    stack_data = request_extended_revision_data(
-        phab, list(nodes), revisions=single_revision(nodes, revision)
-    )
+    try:
+        revisions = single_revision(nodes, revision) or get_revisions_by_phid(
+            phab, list(nodes)
+        )
+    except ValueError as e:
+        raise StackNotFound(
+            f"A revision of the stack of D{revision_id} was not found."
+        ) from e
+    stack_data = request_extended_revision_data(phab, list(nodes), revisions=revisions)
     cache.set(stack_cache_key(revision_id), sorted(nodes), STACK_CACHE_TIMEOUT)
     return stack_data, edges
 

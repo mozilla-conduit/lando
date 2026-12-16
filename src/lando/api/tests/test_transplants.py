@@ -1160,6 +1160,36 @@ def test_integrated_transplant_saves_revisions_under_table_lock(
     )
 
 
+@pytest.mark.django_db(transaction=True)
+def test_integrated_transplant_reuses_cached_stack_revisions(
+    app,
+    user,
+    phabdouble,
+    release_management_project,
+    needs_data_classification_project,
+    register_codefreeze_uri,
+    mocked_repo_config,
+    locmem_cache,
+):
+    landing_path = new_landing_stack(phabdouble, 3)
+    phab = phabdouble.get_phabricator_client()
+    legacy_api.stacks.get(phab, int(landing_path[-1]["revision_id"][1:]))
+
+    with mock.patch.object(
+        PhabricatorClient, "call_conduit", wraps=PhabricatorClient.call_conduit
+    ) as call:
+        _result, status_code = legacy_api_transplants.post(
+            phab, user, {"landing_path": landing_path}
+        )
+
+    assert status_code == 202
+    assert not any(
+        c.args[0] == "differential.revision.search"
+        and "ids" in c.kwargs.get("constraints", {})
+        for c in call.call_args_list
+    ), "The revisions the stack page found should be fetched directly."
+
+
 # bug 1893453.
 @pytest.mark.django_db(transaction=True)
 def test_integrated_transplant_simple_stack_saves_data_in_db(
@@ -1878,6 +1908,36 @@ def test_transplant_wrong_landing_path_format(user, phabdouble):
 
 
 @pytest.mark.django_db(transaction=True)
+def test_transplant_landing_path_revision_outside_stack(
+    app,
+    user,
+    phabdouble,
+    release_management_project,
+    needs_data_classification_project,
+    register_codefreeze_uri,
+    mocked_repo_config,
+):
+    first, last = new_landing_stack(phabdouble, 2)
+    diff = phabdouble.diff()
+    other = phabdouble.revision(diff=diff, repo=phabdouble.repo())
+
+    with pytest.raises(LegacyAPIException) as exc_info:
+        legacy_api_transplants.post(
+            phabdouble.get_phabricator_client(),
+            user,
+            {
+                "landing_path": [
+                    first,
+                    {"revision_id": f"D{other['id']}", "diff_id": diff["id"]},
+                    last,
+                ]
+            },
+        )
+    assert exc_info.value.status == 400
+    assert exc_info.value.detail == "The provided stack_data is not valid."
+
+
+@pytest.mark.django_db(transaction=True)
 def test_integrated_transplant_diff_not_in_revision(
     user,
     phabdouble,
@@ -1903,6 +1963,39 @@ def test_integrated_transplant_diff_not_in_revision(
         )
     assert exc_info.value.status == 400
     assert "A requested diff is not the latest." in exc_info.value.extra["blocker"]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_transplant_hidden_stack_revision_returns_404(
+    app,
+    user,
+    phabdouble,
+    release_management_project,
+    needs_data_classification_project,
+    register_codefreeze_uri,
+    mocked_repo_config,
+):
+    landing_path = new_landing_stack(phabdouble, 3)
+    hidden_id = int(landing_path[1]["revision_id"][1:])
+    call_conduit = PhabricatorClient.call_conduit
+
+    def hide_middle_revision(client, method, **kwargs):
+        result = call_conduit(method, **kwargs)
+        if method == "differential.revision.search":
+            result["data"] = [r for r in result["data"] if r["id"] != hidden_id]
+        return result
+
+    with (
+        mock.patch.object(PhabricatorClient, "call_conduit", hide_middle_revision),
+        pytest.raises(LegacyAPIException) as exc_info,
+    ):
+        legacy_api_transplants.post(
+            phabdouble.get_phabricator_client(),
+            user,
+            {"landing_path": landing_path},
+        )
+    assert exc_info.value.status == 404
+    assert exc_info.value.json_detail["detail"] == "Stack Not Found"
 
 
 @pytest.mark.django_db(transaction=True)
