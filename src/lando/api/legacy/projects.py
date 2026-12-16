@@ -37,6 +37,15 @@ RELMAN_PROJECT_SLUG = "release-managers"
 # The name of the Phabricator project used to tag revisions requiring data classification.
 NEEDS_DATA_CLASSIFICATION_SLUG = "needs-data-classification"
 
+LANDING_CHECK_PROJECT_SLUGS = (
+    NEEDS_DATA_CLASSIFICATION_SLUG,
+    SEC_APPROVAL_PROJECT_SLUG,
+    SEC_PROJ_SLUG,
+    TESTING_POLICY_PROJ_SLUG,
+    *TESTING_TAG_PROJ_SLUGS,
+    TICK_TOCK_PROJ_SLUG,
+)
+
 
 @marker("project_search")
 def project_search(
@@ -67,6 +76,27 @@ def project_search(
 
 def _project_phid_cache_key(project_slug: str, *args, **kwargs) -> str:
     return f"PROJECT_{project_slug}"
+
+
+@marker("prefetch_landing_check_project_phids")
+def prefetch_landing_check_project_phids(phabricator: PhabricatorClient) -> None:
+
+    def fetch(slugs: list[str]) -> dict[str, str]:
+        projects = phabricator.call_conduit(
+            "project.search", constraints={"slugs": slugs}
+        )
+        return {
+            project["fields"]["slug"]: project["phid"]
+            for project in phabricator.expect(projects, "data")
+            if project["fields"]["slug"] in slugs
+        }
+
+    get_or_fetch_many(
+        {slug: _project_phid_cache_key(slug) for slug in LANDING_CHECK_PROJECT_SLUGS},
+        fetch,
+        timeout=settings.PHID_CACHE_TIMEOUT,
+        immutable=True,
+    )
 
 
 @marker("get_project_phid", "{project_slug}")

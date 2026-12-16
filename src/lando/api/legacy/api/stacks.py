@@ -10,6 +10,7 @@ from lando.api.legacy.projects import (
     get_data_policy_review_phid,
     get_release_managers,
     get_sec_approval_project_phid,
+    prefetch_landing_check_project_phids,
 )
 from lando.api.legacy.reviews import (
     approvals_for_commit_message,
@@ -65,6 +66,7 @@ def get_with_assessment_state(
     The state can be passed to `transplants.dryrun_from_state` to assess a
     landing request without fetching the stack again.
     """
+    prefetch_landing_check_project_phids(phab)
     revision = phab.call_conduit(
         "differential.revision.search",
         constraints={"ids": [revision_id]},

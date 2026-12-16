@@ -845,6 +845,37 @@ def test_get_landable_repos_for_revision_data(phabdouble, mocked_repo_config):
 
 
 @pytest.mark.django_db
+def test_integrated_stack_endpoint_prefetches_project_phids(
+    user,
+    phabdouble,
+    mocked_repo_config,
+    release_management_project,
+    needs_data_classification_project,
+    sec_approval_project,
+    secure_project,
+    locmem_cache,
+):
+    r1 = phabdouble.revision(repo=phabdouble.repo())
+    phab = phabdouble.get_phabricator_client()
+
+    with mock.patch.object(phab, "call_conduit", wraps=phab.call_conduit) as call:
+        stacks.get(phab, r1["id"])
+
+    slug_lookups = [
+        conduit_call.kwargs["constraints"]["slugs"]
+        for conduit_call in call.call_args_list
+        if conduit_call.args[0] == "project.search"
+        and "slugs" in conduit_call.kwargs["constraints"]
+        and "attachments" not in conduit_call.kwargs
+    ]
+    existing = {"needs-data-classification", "sec-approval", "secure-revision"}
+    assert existing <= set(slug_lookups[0]), "The first lookup should cover the stack."
+    assert not existing & {slug for slugs in slug_lookups[1:] for slug in slugs}, (
+        "Projects found by the first lookup should not be looked up again."
+    )
+
+
+@pytest.mark.django_db
 def test_integrated_stack_endpoint_skips_warning_checks(
     user,
     phabdouble,
