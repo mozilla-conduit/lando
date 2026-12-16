@@ -16,6 +16,7 @@ from lando.api.legacy.projects import SEC_PROJ_SLUG, TICK_TOCK_PROJ_SLUG
 from lando.api.legacy.stacks import (
     RevisionData,
     get_parsed_diffs,
+    get_raw_diffs,
     parsed_diff_cache_key,
     request_extended_revision_data,
 )
@@ -829,7 +830,7 @@ def test_integrated_transplant_reads_no_cached_phabricator_data(
 
 
 @pytest.mark.django_db(transaction=True)
-def test_integrated_transplant_requests_stack_patches_together(
+def test_integrated_transplant_requests_patches_and_reviewers_together(
     app,
     user,
     phabdouble,
@@ -870,6 +871,9 @@ def test_integrated_transplant_requests_stack_patches_together(
     ] == [[step["diff_id"] for step in landing_path]], (
         "The patches of the stack should be requested together."
     )
+    assert [c.args[0] for c in call.call_args_list].count(
+        "bugzilla.account.search"
+    ) == 1, "The Bugzilla IDs of the reviewers should be looked up together."
 
 
 def new_file_patch(name: str) -> str:
@@ -1003,6 +1007,42 @@ def test_integrated_transplant_missing_patch_saves_no_revision(
         "No revision should be saved when a patch cannot be fetched."
     )
     assert not LandingJob.objects.exists()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_integrated_transplant_failed_reviewer_lookup_saves_no_revision(
+    app,
+    user,
+    phabdouble,
+    release_management_project,
+    needs_data_classification_project,
+    register_codefreeze_uri,
+    mocked_repo_config,
+):
+    landing_path = new_landing_stack(phabdouble, 2)
+    phab = phabdouble.get_phabricator_client()
+    call_conduit = PhabricatorClient.call_conduit
+
+    def fail_account_search(client, method, **kwargs):
+        if method == "bugzilla.account.search":
+            raise PhabricatorCommunicationException("Unreachable.")
+        return call_conduit(method, **kwargs)
+
+    with (
+        mock.patch.object(PhabricatorClient, "call_conduit", fail_account_search),
+        mock.patch.object(
+            legacy_api_transplants, "get_raw_diffs", wraps=get_raw_diffs
+        ) as get_patches,
+        pytest.raises(PhabricatorCommunicationException),
+    ):
+        legacy_api_transplants.post(phab, user, {"landing_path": landing_path})
+
+    assert not Revision.objects.exists(), (
+        "No revision should be saved when the reviewers cannot be looked up."
+    )
+    assert not get_patches.called, (
+        "The patches should not be fetched when the reviewers cannot be looked up."
+    )
 
 
 # bug 1893453.

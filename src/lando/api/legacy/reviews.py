@@ -210,13 +210,32 @@ def approvals_for_commit_message(
     return accepted_reviewers, approvals
 
 
-def get_approved_by_ids(phab: PhabricatorClient, reviewers: list[dict]) -> list[str]:
-    """Return a list of phids of reviewers who approved the revision."""
-    phids = []
-    for reviewer in reviewers:
-        status = reviewer["status"]
-        if status == ReviewerStatus.ACCEPTED.value:
-            phids.append(reviewer["reviewerPHID"])
-    result = phab.call_conduit("bugzilla.account.search", phids=phids)
-    bugzilla_ids = [int(user["id"]) for user in result]
-    return bugzilla_ids
+def get_approved_by_ids(
+    phab: PhabricatorClient, reviewers_by_revision: dict[int, list[dict]]
+) -> dict[int, list[int]]:
+    """Return the Bugzilla IDs of the reviewers who accepted each revision.
+
+    `reviewers_by_revision` maps revision IDs to their reviewers. The accounts of
+    the accepted reviewers of all the revisions are looked up in one request, and
+    the IDs of each revision keep the order of its results.
+    """
+    accepted_by_revision = {
+        revision_id: {
+            reviewer["reviewerPHID"]
+            for reviewer in reviewers
+            if reviewer["status"] == ReviewerStatus.ACCEPTED.value
+        }
+        for revision_id, reviewers in reviewers_by_revision.items()
+    }
+    all_accepted = sorted(set().union(*accepted_by_revision.values()))
+    accounts = (
+        phab.call_conduit("bugzilla.account.search", phids=all_accepted)
+        if all_accepted
+        else []
+    )
+    return {
+        revision_id: [
+            int(account["id"]) for account in accounts if account["phid"] in accepted
+        ]
+        for revision_id, accepted in accepted_by_revision.items()
+    }

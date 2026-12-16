@@ -331,7 +331,15 @@ def post(phab: PhabricatorClient, user: User, data: dict) -> tuple[dict[str, int
     }
 
     lando_revisions = []
-    revision_reviewers = {}
+    approved_by = get_approved_by_ids(
+        phab,
+        {
+            PhabricatorClient.expect(revision, "id"): PhabricatorClient.expect(
+                revision, "attachments", "reviewers", "reviewers"
+            )
+            for revision, _diff in to_land
+        },
+    )
     raw_diffs = get_raw_diffs(
         phab, [PhabricatorClient.expect(diff, "id") for _revision, diff in to_land]
     )
@@ -374,11 +382,6 @@ def post(phab: PhabricatorClient, user: User, data: dict) -> tuple[dict[str, int
             mailbox=mailbox if diff_has_disallowed_author(diff) else None,
         )
 
-        revision_reviewers[lando_revision.id] = get_approved_by_ids(
-            phab,
-            PhabricatorClient.expect(revision, "attachments", "reviewers", "reviewers"),
-        )
-
         lando_revisions.append(lando_revision)
 
     ldap_username = user.email
@@ -411,9 +414,9 @@ def post(phab: PhabricatorClient, user: User, data: dict) -> tuple[dict[str, int
         job.save()
 
     add_revisions_to_job(lando_revisions, job)
-    logger.info(f"Setting {revision_reviewers} reviewer data on each revision.")
+    logger.info(f"Setting {approved_by} reviewer data on each revision.")
     for revision in lando_revisions:
-        revision.data = {"approved_by": revision_reviewers[revision.id]}
+        revision.data = {"approved_by": approved_by[revision.revision_id]}
         revision.save()
 
     # Submit landing job.

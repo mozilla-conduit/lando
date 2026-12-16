@@ -1,9 +1,12 @@
+from unittest import mock
+
 import pytest
 
 from lando.api.legacy.projects import project_search
 from lando.api.legacy.reviews import (
     approvals_for_commit_message,
     collate_reviewer_attachments,
+    get_approved_by_ids,
     get_collated_reviewers,
     reviewers_for_commit_message,
 )
@@ -134,3 +137,43 @@ def test_approvals_for_commit_message(
     assert release_management_project["name"] not in accepted_reviewers, (
         "`release-managers` project should be filtered from `accepted_reviewers`."
     )
+
+
+def reviewer(phid: str, status: str = "accepted") -> dict:
+    return {"reviewerPHID": phid, "status": status}
+
+
+def test_get_approved_by_ids():
+    phab = mock.Mock()
+    phab.call_conduit.return_value = [
+        {"phid": "PHID-USER-b", "id": "2"},
+        {"phid": "PHID-USER-a", "id": "1"},
+    ]
+
+    approved_by = get_approved_by_ids(
+        phab,
+        {
+            1: [reviewer("PHID-USER-a"), reviewer("PHID-USER-b")],
+            2: [reviewer("PHID-USER-a"), reviewer("PHID-USER-c", "rejected")],
+            3: [reviewer("PHID-USER-nobugzilla"), reviewer("PHID-PROJ-group")],
+            4: [reviewer("PHID-USER-b", "added")],
+        },
+    )
+
+    phab.call_conduit.assert_called_once_with(
+        "bugzilla.account.search",
+        phids=["PHID-PROJ-group", "PHID-USER-a", "PHID-USER-b", "PHID-USER-nobugzilla"],
+    )
+    assert approved_by == {1: [2, 1], 2: [1], 3: [], 4: []}, (
+        "Each revision should get the IDs of its accepted reviewers that have a "
+        "Bugzilla account, in the order Phabricator returned them."
+    )
+
+
+def test_get_approved_by_ids_none_accepted():
+    phab = mock.Mock()
+
+    approved_by = get_approved_by_ids(phab, {1: [reviewer("PHID-USER-a", "added")]})
+
+    phab.call_conduit.assert_not_called()
+    assert approved_by == {1: []}
