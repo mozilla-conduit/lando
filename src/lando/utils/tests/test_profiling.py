@@ -8,7 +8,11 @@ from unittest import mock
 
 from mozsystemmonitor.basemonitor import BaseResourceMonitor
 
-from lando.utils.phabricator import conduit_marker_text
+from lando.utils.phabricator import (
+    PhabricatorClient,
+    call_conduit_in_parallel,
+    conduit_marker_text,
+)
 from lando.utils.profiling import marker, profile
 
 
@@ -63,17 +67,22 @@ def test_marker_not_recorded_outside_profile():
 
 
 def test_marker_threads():
-    def work(name: str):
+    def work(phab: PhabricatorClient, name: str):
         with marker(name):
             pass
 
+    phab = PhabricatorClient("http://phabricator.test", "api-key")
     with profile() as monitor:
-        other = threading.Thread(target=work, args=("Other",))
+        other = threading.Thread(target=work, args=(phab, "Other"))
         other.start()
         other.join()
+        call_conduit_in_parallel(phab, work, ["Worker", "Worker"])
 
     assert marker_texts(monitor, "Other") == [], (
         "Markers of threads outside the profiled context should not be recorded."
+    )
+    assert marker_texts(monitor, "Worker") == ["", ""], (
+        "Markers of the workers of a profiled request should be recorded."
     )
 
 
