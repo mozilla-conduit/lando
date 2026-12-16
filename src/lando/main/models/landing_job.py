@@ -5,13 +5,13 @@ from pathlib import Path
 from typing import Any
 
 from django.conf import settings
-from django.db import models
+from django.db import models, transaction
 from django.db.models import Q, QuerySet
 from mots.config import FileConfig
 from mots.directory import Directory
 
 from lando.main.models.base import BaseModel
-from lando.main.models.jobs import BaseJob
+from lando.main.models.jobs import BaseJob, JobAction, JobStatus
 from lando.main.models.repo import Repo
 from lando.main.models.revision import Revision, RevisionLandingJob
 
@@ -23,6 +23,45 @@ class LandingStrategy(models.TextChoices):
 
     THREE_WAY = "THREE_WAY", "3-way merge (reconstructed at base and rebased)"
     TWO_WAY = "TWO_WAY", "2-way apply (applied at the target tip)"
+
+
+class LandingBatch(BaseModel):
+    # Minimum priority to start job at in a batch.
+    PRIORITY_NAMESPACE = 1000
+
+    def unsubmit_jobs(self) -> list[int]:
+        """UNSUBMIT any outstanding jobs that were not processed.
+
+        Unsubmitted jobs are also dissociated from batch."""
+        with transaction.atomic():
+            remaining_landing_jobs = self.landing_jobs.filter(
+                status=JobStatus.SUBMITTED
+            )
+            job_ids = list(remaining_landing_jobs.values_list("id", flat=True))
+            for job in remaining_landing_jobs:
+                job.batch_id = None
+                job.transition_status(JobAction.UNSUBMIT)
+        return job_ids
+
+    def to_dict(self) -> dict[str, Any]:
+        landing_jobs = self.landing_jobs.all()
+        data = {
+            "batch_id": self.id,
+            "landing_jobs": [
+                {
+                    "id": job.id,
+                    "status": job.status,
+                    "revision_ids": [
+                        f"D{revision_id}"
+                        for revision_id in job.revisions.all().values_list(
+                            "revision_id", flat=True
+                        )
+                    ],
+                }
+                for job in landing_jobs
+            ],
+        }
+        return data
 
 
 class LandingJob(BaseJob):
@@ -81,6 +120,15 @@ class LandingJob(BaseJob):
         related_name="handover_jobs",
     )
     is_handed_over = models.BooleanField(null=True, blank=True)
+
+    batch = models.ForeignKey(
+        LandingBatch,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="landing_jobs",
+        help_text="Groups landing jobs by batch for reference.",
+    )
 
     @property
     def landed_phabricator_revisions(self) -> dict:

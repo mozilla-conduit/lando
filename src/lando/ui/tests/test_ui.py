@@ -4,6 +4,7 @@ from textwrap import dedent
 from typing import Callable
 
 import pytest
+from django.contrib.auth.models import User
 from django.test import Client
 
 from lando import test_settings as settings
@@ -343,3 +344,17 @@ def test_landing_job_revision_links(
         assert f"{settings.PHABRICATOR_URL}/D" not in response.text
         for revision in revisions:
             assert f'<span id="r{revision.id}">{revision.id}</span>' in response.text
+
+
+@pytest.mark.django_db
+def test_navbar_shows_logged_in_email(client: Client, user: User):
+    client.force_login(user)
+
+    page_html = client.get("/").content.decode()
+
+    assert f'title="Logged in as {user.email}"' in page_html, (
+        "The user button's tooltip should name the logged in account."
+    )
+    assert f"Logged in as <strong>{user.email}</strong>" in page_html, (
+        "The settings modal should name the logged in account."
+    )

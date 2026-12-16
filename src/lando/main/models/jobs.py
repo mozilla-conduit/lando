@@ -109,6 +109,12 @@ class JobAction(enum.Enum):
     Actions affect the status and other fields on the LandingJob object.
     """
 
+    # Submit the job.
+    SUBMIT = "SUBMIT"
+
+    # Unsubmit the job.
+    UNSUBMIT = "UNSUBMIT"
+
     # Complete the job and land a revision in a repository.
     LAND = "LAND"
 
@@ -238,6 +244,14 @@ class BaseJob(BaseModel):
                 `commit_id`.
         """
         actions = {
+            JobAction.SUBMIT: {
+                "required_params": [],
+                "status": JobStatus.SUBMITTED,
+            },
+            JobAction.UNSUBMIT: {
+                "required_params": [],
+                "status": JobStatus.CREATED,
+            },
             JobAction.LAND: {
                 "required_params": ["commit_id"],
                 "status": JobStatus.LANDED,
