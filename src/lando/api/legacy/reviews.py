@@ -69,6 +69,22 @@ def reviewer_identity(
     return ReviewerIdentity("<unknown>", "Unknown User/Project")
 
 
+def reviewer_commit_message_identifier(
+    phid: str, user_search_data: dict, project_search_data: dict
+) -> str:
+    """Return the name of a reviewer as it should appear in a commit message.
+
+    Group reviewers (Phabricator projects) get a `#` prefix, matching the
+    `r?#group` syntax that moz-phab accepts.
+    """
+    identifier = reviewer_identity(
+        phid, user_search_data, project_search_data
+    ).identifier
+    if phid in project_search_data:
+        return f"#{identifier}"
+    return identifier
+
+
 def get_collated_reviewers(revision: dict) -> dict:
     """Return a dictionary mapping phid to collated reviewer attachment data.
 
@@ -164,7 +180,7 @@ def reviewers_for_commit_message(
     # The sec-approval group must not appear in the commit message
     # reviewers list (Bug 1590225), so we'll need to filter it.
     return [
-        reviewer_identity(phid, users, projects).identifier
+        reviewer_commit_message_identifier(phid, users, projects)
         for phid, r in reviewers.items()
         if (phid != sec_approval_phid and r["status"] == ReviewerStatus.ACCEPTED)
     ]
@@ -204,7 +220,7 @@ def approvals_for_commit_message(
     accepted_reviewers = [
         reviewer
         for reviewer in accepted_reviewers
-        if reviewer not in approvals and reviewer != RELMAN_PROJECT_SLUG
+        if reviewer not in approvals and reviewer != f"#{RELMAN_PROJECT_SLUG}"
     ]
 
     return accepted_reviewers, approvals
