@@ -75,7 +75,7 @@ def project_search(
     )
 
 
-def _project_phid_cache_key(project_slug: str, *args, **kwargs) -> str:
+def project_phid_cache_key(project_slug: str, *args, **kwargs) -> str:
     return f"PROJECT_{project_slug}"
 
 
@@ -93,7 +93,7 @@ def prefetch_landing_check_project_phids(phabricator: PhabricatorClient) -> None
         }
 
     get_or_fetch_many(
-        {slug: _project_phid_cache_key(slug) for slug in LANDING_CHECK_PROJECT_SLUGS},
+        {slug: project_phid_cache_key(slug) for slug in LANDING_CHECK_PROJECT_SLUGS},
         fetch,
         timeout=settings.PHID_CACHE_TIMEOUT,
         immutable=True,
@@ -102,7 +102,7 @@ def prefetch_landing_check_project_phids(phabricator: PhabricatorClient) -> None
 
 @marker("get_project_phid", "{project_slug}")
 @cache_method(
-    _project_phid_cache_key,
+    project_phid_cache_key,
     timeout=settings.PHID_CACHE_TIMEOUT,
 )
 def get_project_phid(

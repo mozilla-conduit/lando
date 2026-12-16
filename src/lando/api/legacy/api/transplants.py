@@ -5,17 +5,21 @@ from typing import Any
 import kombu
 from django.conf import settings
 from django.contrib.auth.models import User
+from django.core.cache import cache
 from django.db import transaction
 from django.utils import timezone
 
 from lando.api.legacy.commit_message import format_commit_message
 from lando.api.legacy.projects import (
     CHECKIN_PROJ_SLUG,
+    RELMAN_PROJECT_SLUG,
     get_checkin_project_phid,
     get_data_policy_review_phid,
+    get_project_phid,
     get_release_managers,
     get_sec_approval_project_phid,
     get_tick_tock_project_phid,
+    project_phid_cache_key,
 )
 from lando.api.legacy.reviews import (
     approvals_for_commit_message,
@@ -213,8 +217,8 @@ def post(phab: PhabricatorClient, user: User, data: dict) -> tuple[dict[str, int
         },
     )
 
-    release_managers = get_release_managers(phab)
-    if not release_managers:
+    relman_group_phid = get_project_phid(RELMAN_PROJECT_SLUG, phab)
+    if not relman_group_phid:
         raise Exception("Could not find `#release-managers` project on Phabricator.")
 
     data_policy_review_phid = get_data_policy_review_phid(phab)
@@ -222,8 +226,6 @@ def post(phab: PhabricatorClient, user: User, data: dict) -> tuple[dict[str, int
         raise Exception(
             "Could not find `#needs-data-classification` project on Phabricator."
         )
-
-    relman_group_phid = phab.expect(release_managers, "phid")
 
     supported_repos = Repo.get_mapping()
 
@@ -329,10 +331,16 @@ def post(phab: PhabricatorClient, user: User, data: dict) -> tuple[dict[str, int
     ]
 
     sec_approval_project_phid = get_sec_approval_project_phid(phab)
-    relman_phids = {
-        member["phid"]
-        for member in release_managers["attachments"]["members"]["members"]
-    }
+    relman_phids = set()
+    if landing_repo.approval_required:
+        release_managers = get_release_managers(phab)
+        if phab.expect(release_managers, "phid") != relman_group_phid:
+            cache.delete(project_phid_cache_key(RELMAN_PROJECT_SLUG))
+            raise Exception("The `#release-managers` project changed on Phabricator.")
+        relman_phids = {
+            member["phid"]
+            for member in release_managers["attachments"]["members"]["members"]
+        }
 
     approved_by = get_approved_by_ids(
         phab,

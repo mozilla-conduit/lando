@@ -12,7 +12,11 @@ from django.test.utils import CaptureQueriesContext
 
 from lando.api.legacy import api as legacy_api
 from lando.api.legacy.api import transplants as legacy_api_transplants
-from lando.api.legacy.projects import SEC_PROJ_SLUG, TICK_TOCK_PROJ_SLUG
+from lando.api.legacy.projects import (
+    RELMAN_PROJECT_SLUG,
+    SEC_PROJ_SLUG,
+    TICK_TOCK_PROJ_SLUG,
+)
 from lando.api.legacy.stacks import (
     RevisionData,
     get_parsed_diffs,
@@ -1188,6 +1192,91 @@ def test_integrated_transplant_reuses_cached_stack_revisions(
         and "ids" in c.kwargs.get("constraints", {})
         for c in call.call_args_list
     ), "The revisions the stack page found should be fetched directly."
+
+
+@pytest.mark.parametrize("repo_name", ["mozilla-central", "uplift-target"])
+@pytest.mark.django_db(transaction=True)
+def test_integrated_transplant_fetches_release_managers_for_uplift(
+    app,
+    user,
+    phabdouble,
+    release_management_project,
+    needs_data_classification_project,
+    register_codefreeze_uri,
+    mocked_repo_config,
+    repo_name,
+):
+    repo = phabdouble.repo(name=repo_name)
+    diff = phabdouble.diff()
+    revision = phabdouble.revision(diff=diff, repo=repo, uplift="Uplift it.")
+    phabdouble.reviewer(revision, phabdouble.user(username="reviewer"))
+    relman = phabdouble.user(username="relman")
+    release_management_project["attachments"]["members"]["members"].append(
+        {"phid": relman["phid"]}
+    )
+    phabdouble.reviewer(revision, relman)
+    phabdouble.reviewer(revision, release_management_project)
+    phab = phabdouble.get_phabricator_client()
+
+    with mock.patch.object(
+        PhabricatorClient, "call_conduit", wraps=PhabricatorClient.call_conduit
+    ) as call:
+        result, status_code = legacy_api_transplants.post(
+            phab,
+            user,
+            {
+                "landing_path": [
+                    {"revision_id": f"D{revision['id']}", "diff_id": diff["id"]}
+                ]
+            },
+        )
+
+    assert status_code == 202
+    uplift = repo_name == "uplift-target"
+    assert (
+        any(c.kwargs.get("attachments", {}).get("members") for c in call.call_args_list)
+        is uplift
+    ), "The release managers are only needed to land an uplift."
+    patch = LandingJob.objects.get(pk=result["id"]).revisions.get().patch
+    assert ("a=relman" in patch) is uplift, (
+        "A release manager's review should become an approval when landing an uplift."
+    )
+
+
+@pytest.mark.django_db(transaction=True)
+def test_integrated_transplant_uplift_rejects_stale_release_managers(
+    app,
+    user,
+    phabdouble,
+    release_management_project,
+    needs_data_classification_project,
+    register_codefreeze_uri,
+    mocked_repo_config,
+    locmem_cache,
+):
+    former_release_managers = phabdouble.project("former-release-managers")
+    cache.set(f"PROJECT_{RELMAN_PROJECT_SLUG}", former_release_managers["phid"])
+    diff = phabdouble.diff()
+    revision = phabdouble.revision(
+        diff=diff, repo=phabdouble.repo(name="uplift-target"), uplift="Uplift it."
+    )
+    phabdouble.reviewer(revision, phabdouble.user(username="reviewer"))
+    phabdouble.reviewer(revision, former_release_managers)
+
+    with pytest.raises(Exception, match="`#release-managers` project changed"):
+        legacy_api_transplants.post(
+            phabdouble.get_phabricator_client(),
+            user,
+            {
+                "landing_path": [
+                    {"revision_id": f"D{revision['id']}", "diff_id": diff["id"]}
+                ]
+            },
+        )
+    assert not LandingJob.objects.exists()
+    assert cache.get(f"PROJECT_{RELMAN_PROJECT_SLUG}") is None, (
+        "The stale project PHID should be dropped so the next request fetches it."
+    )
 
 
 # bug 1893453.
