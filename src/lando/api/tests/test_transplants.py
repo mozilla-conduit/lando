@@ -13,6 +13,8 @@ from django.test.utils import CaptureQueriesContext
 from lando.api.legacy import api as legacy_api
 from lando.api.legacy.api import transplants as legacy_api_transplants
 from lando.api.legacy.projects import SEC_PROJ_SLUG, TICK_TOCK_PROJ_SLUG
+from lando.api.legacy.stacks import RevisionData
+from lando.api.legacy.transactions import get_revisions_with_unresolved_comments
 from lando.api.legacy.transplants import (
     RevisionWarning,
     StackAssessment,
@@ -2901,3 +2903,41 @@ def test_transplant_on_linked_legacy_repo(
     assert job.status == JobStatus.SUBMITTED
     assert job.target_repo == new_repo
     assert job.landed_phabricator_revisions == {1: 1, 2: 2, 3: 3}
+
+
+def test_get_revisions_with_unresolved_comments_cached_per_modification(
+    phabdouble, locmem_cache
+):
+    revisions = {
+        f"PHID-DREV-{n}": {
+            "id": n,
+            "phid": f"PHID-DREV-{n}",
+            "fields": {"dateModified": 1, "diffPHID": f"PHID-DIFF-{n}"},
+        }
+        for n in (1, 2)
+    }
+    stack_data = RevisionData(revisions, {}, {})
+    phab = phabdouble.get_phabricator_client()
+
+    with mock.patch.object(
+        phab,
+        "call_conduit",
+        side_effect=lambda method, revisionPHIDs: [
+            phid for phid in revisionPHIDs if phid == "PHID-DREV-1"
+        ],
+    ) as call_conduit:
+        assert get_revisions_with_unresolved_comments(phab, stack_data) == {
+            "PHID-DREV-1"
+        }
+        assert get_revisions_with_unresolved_comments(phab, stack_data) == {
+            "PHID-DREV-1"
+        }
+        revisions["PHID-DREV-2"]["fields"]["dateModified"] = 2
+        get_revisions_with_unresolved_comments(phab, stack_data)
+
+    assert [
+        conduit_call.kwargs["revisionPHIDs"]
+        for conduit_call in call_conduit.call_args_list
+    ] == [["PHID-DREV-1", "PHID-DREV-2"], ["PHID-DREV-2"]], (
+        "Only revisions not cached as last modified should be requested."
+    )
