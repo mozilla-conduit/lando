@@ -39,7 +39,7 @@
     <label class="label">{{ assessment_form.string_changes.label }}</label>
     <div class="control">{{ assessment_form.string_changes.as_widget(attrs={"class": "textarea"}) }}</div>
 </div>
-<div class="field">
+<div class="field" data-android-question>
     <label class="label">{{ assessment_form.is_android_affected.label }}</label>
     <div class="control">
         {% for radio in assessment_form.is_android_affected %}<label class="radio mr-4">{{ radio }}</label>{% endfor %}
