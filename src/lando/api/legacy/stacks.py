@@ -2,8 +2,10 @@ import itertools
 import logging
 from collections import namedtuple
 from collections.abc import (
+    Callable,
     Iterator,
 )
+from typing import TypeVar
 
 import networkx as nx
 import rs_parsepatch
@@ -21,6 +23,8 @@ from lando.utils.phabricator import (
 from lando.utils.profiling import marker
 
 logger = logging.getLogger(__name__)
+
+T = TypeVar("T")
 
 
 def build_stack_graph(revision: dict) -> tuple[set[str], set[tuple[str, str]]]:
@@ -481,18 +485,39 @@ def parsed_diff_cache_key(diff_id: int) -> str:
     return f"parsed_diff_{diff_id}"
 
 
-def request_changed_files(
-    phab: PhabricatorClient, diff_ids: list[int]
-) -> dict[int, list[ChangedFile]]:
-    """Get the files the given diffs change from their raw diffs, keyed by diff ID.
+def fetch_raw_diffs(phab: PhabricatorClient, diff_ids: list[int]) -> dict[int, str]:
+    """Get the raw diffs of the given diffs in one request, keyed by diff ID.
 
-    If the request fails, for example because the patches together are too large
-    for Phabricator to return at once, the diffs are requested one at a time.
+    Requires the `differential.custom.getrawdiffs` method of the Phabricator fork.
+    """
+    raw_diffs = phab.call_conduit("differential.custom.getrawdiffs", diffIDs=diff_ids)
+    return {int(diff_id): raw_diff for diff_id, raw_diff in raw_diffs.items()}
+
+
+def parse_changed_files(raw_diffs: dict[int, str]) -> dict[int, list[ChangedFile]]:
+    """Return the files each of the given raw diffs changes, keyed by diff ID."""
+    with marker("rs_parsepatch.get_diffs"):
+        return {
+            diff_id: [
+                {"filename": parsed["filename"], "modes": parsed["modes"]}
+                for parsed in rs_parsepatch.get_diffs(raw_diff)
+            ]
+            for diff_id, raw_diff in raw_diffs.items()
+        }
+
+
+def request_one_at_a_time_on_failure(
+    request: Callable[[PhabricatorClient, list[int]], dict[int, T]],
+    phab: PhabricatorClient,
+    diff_ids: list[int],
+) -> dict[int, T]:
+    """Return `request(phab, diff_ids)`, or its results for one diff at a time.
+
+    The diffs are requested one at a time if the request fails, for example
+    because the patches together are too large for Phabricator to return at once.
     """
     try:
-        raw_diffs = phab.call_conduit(
-            "differential.custom.getrawdiffs", diffIDs=diff_ids
-        )
+        return request(phab, diff_ids)
     except PhabricatorAPIException:
         if len(diff_ids) == 1:
             raise
@@ -500,18 +525,47 @@ def request_changed_files(
             "Requesting raw diffs together failed, requesting them one at a time.",
             extra={"diff_ids": diff_ids},
         )
-        changed_files = {}
+        results = {}
         for diff_id in diff_ids:
-            changed_files |= request_changed_files(phab, [diff_id])
-        return changed_files
-    with marker("rs_parsepatch.get_diffs"):
-        return {
-            int(diff_id): [
-                {"filename": parsed["filename"], "modes": parsed["modes"]}
-                for parsed in rs_parsepatch.get_diffs(raw_diff)
-            ]
-            for diff_id, raw_diff in raw_diffs.items()
-        }
+            results |= request(phab, [diff_id])
+        return results
+
+
+def request_raw_diffs(phab: PhabricatorClient, diff_ids: list[int]) -> dict[int, str]:
+    """Get the raw diffs of the given diffs, one at a time if together fails."""
+    return request_one_at_a_time_on_failure(fetch_raw_diffs, phab, diff_ids)
+
+
+def request_changed_files(
+    phab: PhabricatorClient, diff_ids: list[int]
+) -> dict[int, list[ChangedFile]]:
+    """Get the files the given diffs change from their raw diffs, keyed by diff ID."""
+    return request_one_at_a_time_on_failure(
+        lambda client, ids: parse_changed_files(fetch_raw_diffs(client, ids)),
+        phab,
+        diff_ids,
+    )
+
+
+def raw_diff_batches(diff_ids: list[int]) -> list[list[int]]:
+    return [
+        list(batch)
+        for batch in itertools.batched(diff_ids, RAW_DIFFS_PER_REQUEST, strict=False)
+    ]
+
+
+@marker("get_raw_diffs")
+def get_raw_diffs(phab: PhabricatorClient, diff_ids: list[int]) -> dict[int, str]:
+    """Get the raw diffs of the given diffs from Phabricator, keyed by diff ID.
+
+    The raw diffs are requested `RAW_DIFFS_PER_REQUEST` at a time, concurrently.
+    """
+    raw_diffs = {}
+    for batch in call_conduit_in_parallel(
+        phab, request_raw_diffs, raw_diff_batches(diff_ids)
+    ):
+        raw_diffs |= batch
+    return raw_diffs
 
 
 @marker("get_parsed_diffs")
@@ -529,14 +583,10 @@ def get_parsed_diffs(
     ]
 
     def fetch(diff_ids: list[int]) -> dict[int, list[ChangedFile]]:
-        batches = [
-            list(batch)
-            for batch in itertools.batched(
-                diff_ids, RAW_DIFFS_PER_REQUEST, strict=False
-            )
-        ]
         changed_files = {}
-        for batch in call_conduit_in_parallel(phab, request_changed_files, batches):
+        for batch in call_conduit_in_parallel(
+            phab, request_changed_files, raw_diff_batches(diff_ids)
+        ):
             changed_files |= batch
         return changed_files
 

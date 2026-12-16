@@ -22,16 +22,17 @@ from lando.api.legacy.reviews import (
     reviewers_for_commit_message,
 )
 from lando.api.legacy.revisions import (
-    fetch_raw_diff_and_save,
     find_title_and_summary_for_landing,
     get_bugzilla_bug,
     revision_is_secure,
     revision_is_tick_tock,
+    save_revision_from_raw_diff,
 )
 from lando.api.legacy.stacks import (
     REVISION_ATTACHMENTS,
     RevisionStack,
     build_stack_graph,
+    get_raw_diffs,
     request_extended_revision_data,
     single_revision,
 )
@@ -331,6 +332,9 @@ def post(phab: PhabricatorClient, user: User, data: dict) -> tuple[dict[str, int
 
     lando_revisions = []
     revision_reviewers = {}
+    raw_diffs = get_raw_diffs(
+        phab, [PhabricatorClient.expect(diff, "id") for _revision, diff in to_land]
+    )
 
     # Build the patches to land.
     for revision, diff in to_land:
@@ -362,14 +366,13 @@ def post(phab: PhabricatorClient, user: User, data: dict) -> tuple[dict[str, int
             flags,
         )[1]
 
-        if diff_has_disallowed_author(diff):
-            lando_revision = fetch_raw_diff_and_save(
-                phab, revision["id"], diff, commit_message, mailbox=mailbox
-            )
-        else:
-            lando_revision = fetch_raw_diff_and_save(
-                phab, revision["id"], diff, commit_message
-            )
+        lando_revision = save_revision_from_raw_diff(
+            revision["id"],
+            diff,
+            commit_message,
+            raw_diffs.pop(PhabricatorClient.expect(diff, "id")),
+            mailbox=mailbox if diff_has_disallowed_author(diff) else None,
+        )
 
         revision_reviewers[lando_revision.id] = get_approved_by_ids(
             phab,
