@@ -855,9 +855,12 @@ def test_integrated_transplant_requests_patches_and_reviewers_together(
     phab = phabdouble.get_phabricator_client()
     legacy_api.stacks.get(phab, revision["id"])
 
-    with mock.patch.object(
-        PhabricatorClient, "call_conduit", wraps=PhabricatorClient.call_conduit
-    ) as call:
+    with (
+        mock.patch.object(
+            PhabricatorClient, "call_conduit", wraps=PhabricatorClient.call_conduit
+        ) as call,
+        CaptureQueriesContext(connection) as queries,
+    ):
         _result, status_code = legacy_api_transplants.post(
             phab, user, {"landing_path": landing_path}
         )
@@ -874,6 +877,14 @@ def test_integrated_transplant_requests_patches_and_reviewers_together(
     assert [c.args[0] for c in call.call_args_list].count(
         "bugzilla.account.search"
     ) == 1, "The Bugzilla IDs of the reviewers should be looked up together."
+    assert (
+        sum(
+            query["sql"].startswith('UPDATE "main_revision"')
+            and "approved_by" in query["sql"]
+            for query in queries.captured_queries
+        )
+        == 1
+    ), "The reviewers of every revision should be saved in one query."
 
 
 def new_file_patch(name: str) -> str:

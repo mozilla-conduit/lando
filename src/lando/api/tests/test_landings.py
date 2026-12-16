@@ -8,6 +8,8 @@ from typing import Callable
 
 import pytest
 from django.core import mail
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 
 from lando.api.legacy.workers.landing_worker import (
     AUTOFORMAT_COMMIT_MESSAGE,
@@ -1764,6 +1766,58 @@ def test_landing_job_revisions_sorting(
     job.save()
     job = LandingJob.objects.get(id=job.id)
     assert list(job.revisions.all()) == new_ordering
+
+
+@pytest.mark.django_db
+def test_landing_job_association_queries_do_not_grow_with_stack(
+    create_patch_revision,
+    make_landing_job,
+    repo_mc,
+):
+    repo = repo_mc(SCMType.GIT)
+
+    def count_queries(revision_ids: range) -> int:
+        revisions = [create_patch_revision(number) for number in revision_ids]
+        job = make_landing_job(
+            revisions=revisions, status=JobStatus.SUBMITTED, target_repo=repo
+        )
+        for revision in revisions:
+            revision.diff_id = revision.revision_id + 1000
+            revision.save()
+        with CaptureQueriesContext(connection) as queries:
+            job.sort_revisions(list(reversed(revisions)))
+            job.set_landed_revision_diffs()
+
+        assert list(job.revisions.all()) == list(reversed(revisions))
+        assert {
+            (association.revision_id, association.diff_id)
+            for association in RevisionLandingJob.objects.filter(landing_job=job)
+        } == {(revision.id, revision.diff_id) for revision in revisions}
+        return len(queries)
+
+    assert count_queries(range(1, 3)) == count_queries(range(3, 7))
+
+
+@pytest.mark.django_db
+def test_landing_job_landed_revision_diffs_skip_deleted_revisions(
+    create_patch_revision,
+    make_landing_job,
+):
+    revisions = [create_patch_revision(number) for number in (1, 2)]
+    job = make_landing_job(revisions=revisions, status=JobStatus.SUBMITTED)
+    revisions[0].delete()
+    orphaned = RevisionLandingJob.objects.filter(landing_job=job, revision__isnull=True)
+    orphaned.update(diff_id=123)
+
+    job.set_landed_revision_diffs()
+
+    assert [association.diff_id for association in orphaned] == [123], (
+        "An association whose revision was deleted should keep its diff ID."
+    )
+    assert (
+        RevisionLandingJob.objects.get(landing_job=job, revision=revisions[1]).diff_id
+        == revisions[1].diff_id
+    )
 
 
 @pytest.mark.parametrize(

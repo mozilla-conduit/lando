@@ -5,6 +5,7 @@ from typing import Any
 import kombu
 from django.conf import settings
 from django.contrib.auth.models import User
+from django.utils import timezone
 
 from lando.api.legacy.commit_message import format_commit_message
 from lando.api.legacy.projects import (
@@ -51,6 +52,7 @@ from lando.main.models import (
     JobStatus,
     LandingJob,
     Repo,
+    Revision,
     add_revisions_to_job,
 )
 from lando.main.support import LegacyAPIException, diff_has_disallowed_author
@@ -415,9 +417,11 @@ def post(phab: PhabricatorClient, user: User, data: dict) -> tuple[dict[str, int
 
     add_revisions_to_job(lando_revisions, job)
     logger.info(f"Setting {approved_by} reviewer data on each revision.")
+    now = timezone.now()
     for revision in lando_revisions:
         revision.data = {"approved_by": approved_by[revision.revision_id]}
-        revision.save()
+        revision.updated_at = now
+    Revision.objects.bulk_update(lando_revisions, ["data", "updated_at"])
 
     # Submit landing job.
     # Held jobs are landed later by the security team, so they stay CREATED.
