@@ -7,6 +7,7 @@ from collections.abc import (
 import networkx as nx
 
 from lando.main.models import Repo
+from lando.utils.cache import get_or_fetch_many
 from lando.utils.phabricator import (
     PhabricatorClient,
     result_list_to_phid_dict,
@@ -78,7 +79,7 @@ def request_extended_revision_data(
         revs = {fetched_revision["phid"]: fetched_revision}
     else:
         revs = get_revisions_by_phid(phab, revision_phids)
-    diffs = get_diffs_by_revision_phid(phab, list(revs.keys()))
+    diffs = get_diffs_by_revision_phid(phab, revs)
 
     repo_phids = [phab.expect(r, "fields", "repositoryPHID") for r in revs.values()] + [
         phab.expect(d, "fields", "repositoryPHID") for d in diffs.values()
@@ -144,22 +145,65 @@ def get_revisions_by_id(
     return result_list_to_phid_dict(phab.expect(revs, "data"))
 
 
+DIFFS_CACHE_TIMEOUT = 60 * 60
+
+
+def revision_cache_key(prefix: str, revision: dict) -> str:
+    """Return a cache key for data of the revision which changes when it is modified."""
+    fields = PhabricatorClient.expect(revision, "fields")
+    return (
+        f"{prefix}_{revision['phid']}_"
+        f"{PhabricatorClient.expect(fields, 'dateModified')}_"
+        f"{PhabricatorClient.expect(fields, 'diffPHID')}"
+    )
+
+
+def has_active_diff_commits(revision: dict, diffs: list[dict]) -> bool:
+    active_diff_phid = PhabricatorClient.expect(revision, "fields", "diffPHID")
+    return any(
+        diff["phid"] == active_diff_phid
+        and PhabricatorClient.expect(diff, "attachments", "commits", "commits")
+        for diff in diffs
+    )
+
+
 @marker("get_diffs_by_revision_phid")
 def get_diffs_by_revision_phid(
-    phab: PhabricatorClient, revision_phids: list[str]
+    phab: PhabricatorClient, revisions: dict[str, dict]
 ) -> dict[str, dict]:
-    """Fetch diffs from Phabricator for the given revision PHIDs.
+    """Fetch every diff of the given PHID-keyed revisions from Phabricator.
 
-    Returns a PHID-keyed dict of diff data with the `commits` attachment.
+    Returns a PHID-keyed dict of diff data with the `commits` attachment. The diffs
+    of a revision are cached until it is modified or its active diff changes, once
+    the active diff has its commits, which moz-phab sets after attaching the diff.
     Raises `ValueError` if fewer diffs than revisions are returned.
     """
-    diffs = phab.call_conduit_collated(
-        "differential.diff.search",
-        constraints={"revisionPHIDs": revision_phids},
-        attachments={"commits": True},
+
+    def fetch(phids: list[str]) -> dict[str, list[dict]]:
+        diffs = phab.call_conduit_collated(
+            "differential.diff.search",
+            constraints={"revisionPHIDs": phids},
+            attachments={"commits": True},
+        )
+        phab.expect(diffs, "data", len(phids) - 1)
+        diffs_by_revision = {phid: [] for phid in phids}
+        for diff in phab.expect(diffs, "data"):
+            revision_phid = PhabricatorClient.expect(diff, "fields", "revisionPHID")
+            diffs_by_revision[revision_phid].append(diff)
+        return diffs_by_revision
+
+    diffs_by_revision = get_or_fetch_many(
+        {
+            phid: revision_cache_key("revision_diffs", revision)
+            for phid, revision in revisions.items()
+        },
+        fetch,
+        timeout=DIFFS_CACHE_TIMEOUT,
+        cacheable=lambda phid, diffs: has_active_diff_commits(revisions[phid], diffs),
     )
-    phab.expect(diffs, "data", len(revision_phids) - 1)
-    return result_list_to_phid_dict(phab.expect(diffs, "data"))
+    return result_list_to_phid_dict(
+        [diff for diffs in diffs_by_revision.values() for diff in diffs]
+    )
 
 
 def get_diffs_by_phid(

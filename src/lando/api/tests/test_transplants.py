@@ -796,11 +796,15 @@ def test_integrated_transplant_reads_no_cached_phabricator_data(
             {"landing_path": [{"revision_id": f"D{r1['id']}", "diff_id": d1["id"]}]},
         )
 
+    methods = [conduit_call.args[0] for conduit_call in call.call_args_list]
     project_searches = [
         conduit_call.kwargs.get("constraints", {})
         for conduit_call in call.call_args_list
         if conduit_call.args[0] == "project.search"
     ]
+    assert "differential.diff.search" in methods, (
+        "The diffs cached by the stack page should be fetched again."
+    )
     assert any(
         reviewer_group["phid"] in constraints.get("phids", [])
         for constraints in project_searches

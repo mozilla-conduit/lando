@@ -8,6 +8,7 @@ from lando.api.legacy.projects import project_search
 from lando.api.legacy.stacks import (
     RevisionStack,
     build_stack_graph,
+    get_diffs_by_revision_phid,
     get_landable_repos_for_revision_data,
     get_revisions_by_phid,
     request_extended_revision_data,
@@ -235,6 +236,44 @@ def test_request_extended_revision_data_gets_all_diffs(phabdouble):
     assert revision["phid"] in data.revisions
     assert first_diff["phid"] in data.diffs
     assert latest_diff["phid"] in data.diffs
+
+
+def test_get_diffs_by_revision_phid_cached_per_modification(phabdouble, locmem_cache):
+    phab = phabdouble.get_phabricator_client()
+    r1 = phabdouble.revision()
+    r1_latest_diff = phabdouble.diff(revision=r1)
+    r2 = phabdouble.revision()
+    revisions = get_revisions_by_phid(phab, [r1["phid"], r2["phid"]])
+
+    with mock.patch.object(phab, "call_conduit", wraps=phab.call_conduit) as call:
+        first = get_diffs_by_revision_phid(phab, revisions)
+        second = get_diffs_by_revision_phid(phab, revisions)
+        revisions[r2["phid"]]["fields"]["dateModified"] += 1
+        get_diffs_by_revision_phid(phab, revisions)
+
+    assert r1_latest_diff["phid"] in first
+    assert second == first
+    assert [
+        conduit_call.kwargs["constraints"]["revisionPHIDs"]
+        for conduit_call in call.call_args_list
+    ] == [[r1["phid"], r2["phid"]], [r2["phid"]]], (
+        "Only the diffs of revisions modified since should be requested again."
+    )
+
+
+def test_get_diffs_by_revision_phid_waits_for_commits(phabdouble, locmem_cache):
+    phab = phabdouble.get_phabricator_client()
+    revision = phabdouble.revision(diff=phabdouble.diff(commits=[]))
+    revisions = get_revisions_by_phid(phab, [revision["phid"]])
+
+    with mock.patch.object(phab, "call_conduit", wraps=phab.call_conduit) as call:
+        get_diffs_by_revision_phid(phab, revisions)
+        get_diffs_by_revision_phid(phab, revisions)
+
+    assert call.call_count == 2, (
+        "Diffs should not be cached until the active diff has its commits, which "
+        "moz-phab sets after attaching the diff to the revision."
+    )
 
 
 def test_request_extended_revision_data_diff_and_revision_repo(phabdouble):
