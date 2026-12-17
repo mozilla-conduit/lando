@@ -1,6 +1,8 @@
 from lando.utils.phabricator import PhabricatorClient, result_list_to_phid_dict
+from lando.utils.profiling import marker
 
 
+@marker("user_search")
 def user_search(
     phabricator: PhabricatorClient, user_phids: list[str]
 ) -> dict[str, dict]:

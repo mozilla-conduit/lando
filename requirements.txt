@@ -882,7 +882,9 @@ diskcache==5.6.3 \
 distro==1.9.0 \
     --hash=sha256:2fa77c6fd8940f116ee1d6b94a2f90b13b5ea8d019b98bc8bafdcabcdd9bdbed \
     --hash=sha256:7bffd925d65168f85027d8da9af6bddab658135b840670a223589bc0c8ef02b2
-    # via mozphab
+    # via
+    #   mozinfo
+    #   mozphab
 django==6.1.4 \
     --hash=sha256:15426d60693e8d1cdeb73cbbb776a2222a6953cf9e16de32e303bd9581e3cbef \
     --hash=sha256:941282c664a01ab88c5d895c53ddcd30bb171df880a8f21cae526823ee6ce57b
@@ -1538,14 +1540,30 @@ mots==0.14.0 \
     --hash=sha256:56f7cb36626e3614ad41176f5d93b8d15896c5b86a9f7d869d1b02858d98f28d \
     --hash=sha256:8d7936b92590c1d41d5d974c494c985b2e01aea793b487670390ae3d14ac5a47
     # via lando (pyproject.toml)
+mozfile==3.1.0 \
+    --hash=sha256:0f37b0d18cac5b8f9fefa1c9abc44f0823c17c28eac71959a48cd48c92c58961 \
+    --hash=sha256:71d46ec45788dd18e52be49afe815913af1910cef0d7b047305fde4137edaf26
+    # via mozinfo
 mozilla-django-oidc==5.0.2 \
     --hash=sha256:4e953dcd963c036daaa2ac42b5bb6ea89a1c6ea7be0387c2022a59aca2f83043 \
     --hash=sha256:965a3533b0e299288cdf38ec2f8b550217c302ffe78ce5bd0b2d2f4bc436878b
     # via lando (pyproject.toml)
+mozinfo==2.0.0 \
+    --hash=sha256:7ac4768a02860550cbcdeaa2f1ba72b5617c2fea15534e73ccd583c28e21114b \
+    --hash=sha256:91c7e815c0a1d1b25d11e1e2016bd7cec02674d1610a2dd0b60390b3de8bbce8
+    # via moztest
 mozphab==2.25.0 \
     --hash=sha256:a6bf0fa13ccce4fabdc69c85fda4a42f859541546462191249c144d2dd3107f3 \
     --hash=sha256:c1451926a2f47bd71e5975b86355b54d40231cce84d50ea6228dbf11c9413e4e
     # via lando (pyproject.toml)
+mozsystemmonitor==2.0.0 \
+    --hash=sha256:c89f91b7211e0cea66a574f114e672ea59951c78c4fe394f2b05bfd5f610fc4e \
+    --hash=sha256:eb5b19707cac1b9f186c400a45b60c251fb2f7c689e66eeb57bf9d1cd9866c81
+    # via lando (pyproject.toml)
+moztest==1.2.0 \
+    --hash=sha256:3f02dd7f49576cac229b7838a820539b66347c15f9f40172a5f22052bbb4659e \
+    --hash=sha256:a7d3e49b8d1357f8bfa2ff8109411a9393d2298f68e5a754e848e8ed3391958b
+    # via mozsystemmonitor
 multidict==7.1.0 \
     --hash=sha256:0179698c3c913eb64f32397083747fad20ed0f0a2b7469a08cd1a8a95d14d90e \
     --hash=sha256:034b0dc1b7fb8279599c5d8563f86abb4d2454735b06544ecab23c54572ad2bd \
@@ -1924,6 +1942,29 @@ protobuf==7.36.2 \
     #   googleapis-common-protos
     #   grpcio-status
     #   proto-plus
+psutil==7.2.2 \
+    --hash=sha256:0746f5f8d406af344fd547f1c8daa5f5c33dbc293bb8d6a16d80b4bb88f59372 \
+    --hash=sha256:076a2d2f923fd4821644f5ba89f059523da90dc9014e85f8e45a5774ca5bc6f9 \
+    --hash=sha256:11fe5a4f613759764e79c65cf11ebdf26e33d6dd34336f8a337aa2996d71c841 \
+    --hash=sha256:1a571f2330c966c62aeda00dd24620425d4b0cc86881c89861fbc04549e5dc63 \
+    --hash=sha256:1a7b04c10f32cc88ab39cbf606e117fd74721c831c98a27dc04578deb0c16979 \
+    --hash=sha256:1fa4ecf83bcdf6e6c8f4449aff98eefb5d0604bf88cb883d7da3d8d2d909546a \
+    --hash=sha256:2edccc433cbfa046b980b0df0171cd25bcaeb3a68fe9022db0979e7aa74a826b \
+    --hash=sha256:7b6d09433a10592ce39b13d7be5a54fbac1d1228ed29abc880fb23df7cb694c9 \
+    --hash=sha256:8c233660f575a5a89e6d4cb65d9f938126312bca76d8fe087b947b3a1aaac9ee \
+    --hash=sha256:917e891983ca3c1887b4ef36447b1e0873e70c933afc831c6b6da078ba474312 \
+    --hash=sha256:ab486563df44c17f5173621c7b198955bd6b613fb87c71c161f827d3fb149a9b \
+    --hash=sha256:ae0aefdd8796a7737eccea863f80f81e468a1e4cf14d926bd9b6f5f2d5f90ca9 \
+    --hash=sha256:b0726cecd84f9474419d67252add4ac0cd9811b04d61123054b9fb6f57df6e9e \
+    --hash=sha256:b58fabe35e80b264a4e3bb23e6b96f9e45a3df7fb7eed419ac0e5947c61e47cc \
+    --hash=sha256:c7663d4e37f13e884d13994247449e9f8f574bc4655d509c3b95e9ec9e2b9dc1 \
+    --hash=sha256:e452c464a02e7dc7822a05d25db4cde564444a67e58539a00f929c51eddda0cf \
+    --hash=sha256:e78c8603dcd9a04c7364f1a3e670cea95d51ee865e4efb3556a3a63adef958ea \
+    --hash=sha256:eb7e81434c8d223ec4a219b5fc1c47d0417b12be7ea866e24fb5ad6e84b3d988 \
+    --hash=sha256:ed0cace939114f62738d808fdcecd4c869222507e266e574799e9c0faa17d486 \
+    --hash=sha256:eed63d3b4d62449571547b60578c5b2c4bcccc5387148db46e0c2313dad0ee00 \
+    --hash=sha256:fd04ef36b4a6d599bbdb225dd1d3f51e00105f6d48a28f006da7f9822f2606d8
+    # via mozsystemmonitor
 psycopg2-binary==2.9.13 \
     --hash=sha256:0405dd4d97720e7ab177aa02e493f524907c4cb3c445ac173e2627948d3d0528 \
     --hash=sha256:0463c00f946517f3e69192a59e6601e023ff9de45ad0a875eda3d6b1bebeb7ce \
@@ -2390,6 +2431,7 @@ pyyaml==6.0.3 \
     # via
     #   djlint
     #   glean-parser
+    #   mozinfo
 rcssmin==1.3.0 \
     --hash=sha256:00f234ecb3f5cc6daf98168ac926f02d0c0bcf02b4ff122dcd0b8176eb2f082d \
     --hash=sha256:0374153850f03a4c9f4f81ee32db3ea9ed28c857b14af66c3434affe7c765a70 \
@@ -2472,6 +2514,10 @@ redis==8.1.0 \
     --hash=sha256:6e1a19beef9225c83efd689c7e6b7da2d5215b1f42cd13b7fc3714d0a09c7b25 \
     --hash=sha256:a4fe1aac3d3b3cc791d4b3d5931c5a956045dc951ee74d1c913ee3ac4d2ee9fb
     # via lando (pyproject.toml)
+redo==3.0.1 \
+    --hash=sha256:3b5500e5946c85599f089e6c01c7d0e7fa127a59ac75b768191f4b2ae8e4d1cc \
+    --hash=sha256:879223f6201d384bde581d62207ef88bbc941478a3b05020287914f89eed4b72
+    # via mozfile
 referencing==0.37.0 \
     --hash=sha256:381329a9f99628c9069361716891d34ad94af76e461dcb0335825aecc7692231 \
     --hash=sha256:44aefc3142c5b842538163acb373e24cce6632bd54bdb01b21ad5863489f50d8
