@@ -6,6 +6,7 @@ from django.core.cache import cache
 
 from lando.utils.cache import cache_method
 from lando.utils.phabricator import PhabricatorClient, result_list_to_phid_dict
+from lando.utils.profiling import marker
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +39,7 @@ RELMAN_PROJECT_SLUG = "release-managers"
 NEEDS_DATA_CLASSIFICATION_SLUG = "needs-data-classification"
 
 
+@marker("project_search")
 def project_search(
     phabricator: PhabricatorClient, project_phids: list[str]
 ) -> dict[str, dict]:
@@ -69,6 +71,7 @@ def _project_phid_cache_key(project_slug: str, *args, **kwargs) -> str:
     return f"PROJECT_{project_slug}"
 
 
+@marker("get_project_phid", "{project_slug}")
 @cache_method(
     _project_phid_cache_key,
     timeout=settings.PHID_CACHE_TIMEOUT,
@@ -144,6 +147,7 @@ def get_sec_approval_project_phid(phabricator: PhabricatorClient) -> Optional[st
     return get_project_phid(SEC_APPROVAL_PROJECT_SLUG, phabricator)
 
 
+@marker("get_release_managers")
 def get_release_managers(phab: PhabricatorClient) -> Optional[dict]:
     """Load the release-managers group details from Phabricator"""
     groups = phab.call_conduit(
