@@ -209,7 +209,7 @@ def test_stack_page_tick_tock_hold_checkbox(
     }
 
     with mock.patch(
-        "lando.api.legacy.api.transplants.dryrun", return_value=dryrun
+        "lando.api.legacy.api.transplants.dryrun_from_state", return_value=dryrun
     ) as mock_dryrun:
         response = authenticated_client.get(f"/D{r1['id']}/")
 
