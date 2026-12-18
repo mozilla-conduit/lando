@@ -4,7 +4,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.handlers.wsgi import WSGIRequest
 from django.db import transaction
-from django.http import HttpResponse, HttpResponseRedirect
+from django.http import HttpResponse, HttpResponseForbidden, HttpResponseRedirect
 from django.shortcuts import redirect
 from django.template.response import TemplateResponse
 from django.utils.decorators import method_decorator
@@ -57,6 +57,9 @@ class UpliftRequestView(LandoView):
     @method_decorator(require_phabricator_api_key(optional=False, provide_client=True))
     def post(self, phab: PhabricatorClient, request: WSGIRequest) -> HttpResponse:
         """Process the uplift request submission."""
+        if not request.user.has_perm("main.scm_level_3"):
+            return HttpResponseForbidden()
+
         try:
             seed_revisions_from_phabricator(
                 phab, request.POST.getlist("source_revisions")

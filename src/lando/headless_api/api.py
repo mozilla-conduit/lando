@@ -2,8 +2,10 @@ import base64
 import binascii
 import datetime
 import logging
+import posixpath
+import re
 from io import StringIO
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 
 from django.core.handlers.wsgi import WSGIRequest
 from django.db import transaction
@@ -13,7 +15,7 @@ from ninja import (
 )
 from ninja.responses import codes_4xx
 from ninja.security import HttpBearer
-from pydantic import AfterValidator, Field, TypeAdapter
+from pydantic import AfterValidator, Field, TypeAdapter, model_validator
 
 from lando.headless_api.models.automation_job import (
     AutomationAction,
@@ -58,6 +60,27 @@ def reject_cli_flags(value: str) -> str:
 
 
 SafeGitRef = Annotated[str, AfterValidator(reject_cli_flags)]
+
+FAILED_TASK_TYPE_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9_\-() ]*[A-Za-z0-9)])?$")
+FAILED_TEST_PATH_RE = re.compile(r"^/?[A-Za-z0-9_][A-Za-z0-9_\-./]*$")
+
+
+def validate_failed_task_type(value: str) -> str:
+    """Accept a task type such as `xpcshell` or `mochitest-browser-chrome (tier 2)`."""
+    if not FAILED_TASK_TYPE_RE.fullmatch(value):
+        raise ValueError(f"Invalid failed task type {value!r}.")
+    return value
+
+
+def validate_failed_test_path(value: str) -> str:
+    """Accept a normalised relative test path, or a wpt path starting with `/`."""
+    if (
+        not FAILED_TEST_PATH_RE.fullmatch(value)
+        or posixpath.normpath(value) != value
+        or ".." in value.split("/")
+    ):
+        raise ValueError(f"Invalid failed test path {value!r}.")
+    return value
 
 
 class HeadlessAPIAuthentication(HttpBearer):
@@ -297,6 +320,29 @@ class RevertAction(Schema):
     commit: Annotated[
         str, Field(min_length=40, max_length=40, pattern=r"^[0-9a-fA-F]{40}$")
     ]
+    failed_task_type: (
+        Annotated[str, AfterValidator(validate_failed_task_type)] | None
+    ) = None
+    failed_test_path: (
+        Annotated[str, AfterValidator(validate_failed_test_path)] | None
+    ) = None
+
+    @model_validator(mode="after")
+    def check_test_path_has_task_type(self) -> Self:
+        """Reject a `failed_test_path` with no `failed_task_type` to attach it to."""
+        if self.failed_test_path and not self.failed_task_type:
+            raise ValueError("`failed_test_path` needs a `failed_task_type`.")
+        return self
+
+    @property
+    def reason(self) -> str | None:
+        """Build the revert subject suffix from the failure it caused."""
+        if not self.failed_task_type:
+            return None
+        reason = f"for causing {self.failed_task_type} failures"
+        if self.failed_test_path:
+            reason += f" in {self.failed_test_path}"
+        return reason
 
     def process(
         self, job: AutomationJob, repo: Repo, scm: AbstractSCM, index: int
@@ -307,7 +353,9 @@ class RevertAction(Schema):
         )
         try:
             scm.revert_commit(
-                self.commit, max_age=datetime.timedelta(hours=max_age_hours)
+                self.commit,
+                max_age=datetime.timedelta(hours=max_age_hours),
+                reason=self.reason,
             )
         except PatchConflict as exc:
             raise AutomationActionException(
