@@ -77,6 +77,13 @@
             {% endif %}
         </div>
         <div class="StackPage-actions">
+            {% if user_is_authenticated and not uplift.is_uplift_revision %}
+                {# The secondary action goes left of the landing one, which ends the row. #}
+                <button class="button uplift-request-open is-normal StackPage-secondaryAction">
+                    <span class="icon"><i class="fa fa-arrow-circle-up"></i></span>
+                    <span class="StackPage-actions-headline">Request Uplift</span>
+                </button>
+            {% endif %}
             {% if not user_is_authenticated %}
                 <button disabled>
                     <div class="StackPage-actions-headline">Preview Landing</div>
@@ -122,11 +129,6 @@
                         </div>
                     </div>
                 </div>
-            {% elif user_is_authenticated %}
-                <button class="button uplift-request-open is-normal">
-                    <span class="icon"><i class="fa fa-arrow-circle-up"></i></span>
-                    <span class="StackPage-actions-headline">Request Uplift</span>
-                </button>
             {% endif %}
         </div>
         {% if user_is_authenticated %}
