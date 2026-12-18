@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 from django.conf import settings
 from django.contrib.auth import authenticate
 from django.core.handlers.wsgi import WSGIRequest
+from django.db.models import Q
 from django.http import HttpRequest, HttpResponse
 from django.template.loader import render_to_string
 from django.template.response import TemplateResponse
@@ -16,6 +17,7 @@ from django.urls import resolve
 
 from lando.main.auth import get_bearer_token, user_is_conduit_admin
 from lando.main.models import ConfigurationKey, ConfigurationVariable
+from lando.main.models.access_control import AccessControlRule
 from lando.utils.phabricator import (
     PhabricatorAPIException,
     PhabricatorCommunicationException,
@@ -263,5 +265,37 @@ class APITokenAuthenticationMiddleware:
             user = authenticate(request, token_string=token_string)
             if user:
                 request.user = user
+
+        return self.get_response(request)
+
+
+class AccessControlMiddleware:
+    def __init__(self, get_response: Callable[[WSGIRequest], HttpResponse]):
+        self.get_response = get_response
+
+    def __call__(self, request: WSGIRequest) -> HttpResponse:
+        if user_is_conduit_admin(request.user):
+            return self.get_response(request)
+
+        namespace = resolve(request.path).namespace
+        url_name = resolve(request.path).url_name
+
+        query = Q(path=request.path)
+        if url_name:
+            query |= Q(url_name=url_name)
+        if namespace:
+            query |= Q(namespace=namespace)
+
+        rules = AccessControlRule.objects.filter(query).filter(method=request.method)
+
+        if any(rule.require_login for rule in rules) and request.user.is_anonymous:
+            return HttpResponse(status=401)
+
+        required_permissions = [
+            rule.required_permission for rule in rules if rule.required_permission
+        ]
+        for perm in required_permissions:
+            if not request.user.has_perm(perm):
+                return HttpResponse(status=403)
 
         return self.get_response(request)

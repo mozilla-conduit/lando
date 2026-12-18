@@ -16,6 +16,7 @@ from django.utils.safestring import mark_safe
 from django.utils.translation import gettext_lazy
 
 from lando.main.models import (
+    AccessControlRule,
     AutoformatChange,
     BaseJob,
     CommitMap,
@@ -779,3 +780,4 @@ admin.site.register(HackbotResolution, HackbotResolutionAdmin)
 admin.site.register(Profile, admin.ModelAdmin)
 admin.site.unregister(User)
 admin.site.register(User, CustomUserAdmin)
+admin.site.register(AccessControlRule, admin.ModelAdmin)

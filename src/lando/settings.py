@@ -126,6 +126,7 @@ MIDDLEWARE = [
     "lando.middleware.APITokenAuthenticationMiddleware",
     "lando.middleware.PhabricatorExceptionsMiddleware",
     "lando.middleware.cProfileMiddleware",
+    "lando.middleware.AccessControlMiddleware",
     "auditlog.middleware.AuditlogMiddleware",
 ]
 
