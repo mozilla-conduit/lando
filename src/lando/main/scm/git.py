@@ -272,7 +272,9 @@ class GitSCM(AbstractSCM):
 
     @override
     @detect_patch_conflict
-    def revert_commit(self, commit_id: str, max_age: timedelta):
+    def revert_commit(
+        self, commit_id: str, max_age: timedelta, reason: str | None = None
+    ):
         """Use `git revert` to back out one commit committed within `max_age`."""
         if not self.commit_exists(commit_id):
             raise CommitNotFound(f"{commit_id} is not a commit.", "")
@@ -299,6 +301,16 @@ class GitSCM(AbstractSCM):
                 f"more than {max_age.total_seconds() / 3600:g} hours ago."
             )
         self._git_run("revert", "--no-edit", commit.hash, cwd=self.path)
+        if reason:
+            message = self._git_run("log", "-1", "--format=%B", cwd=self.path)
+            subject, _, body = message.partition("\n")
+            self._git_run(
+                "commit",
+                "--amend",
+                "-m",
+                f"{subject} {reason}\n{body}",
+                cwd=self.path,
+            )
 
     @property
     @override
