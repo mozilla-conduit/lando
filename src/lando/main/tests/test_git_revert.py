@@ -15,7 +15,17 @@ def git(repo, *args):
     return subprocess.check_output(["git", *args], cwd=repo, text=True).strip()
 
 
-def test_git_revert(git_repo, create_git_commit_sha):
+@pytest.mark.parametrize(
+    "reason,expected_subject",
+    [
+        (None, 'Revert "Bug 123 - Break startup"'),
+        (
+            "for causing bc failures",
+            'Revert "Bug 123 - Break startup" for causing bc failures',
+        ),
+    ],
+)
+def test_git_revert(git_repo, create_git_commit_sha, reason, expected_subject):
     scm = GitSCM(str(git_repo))
     base_tree = git(git_repo, "rev-parse", "HEAD^{tree}")
     target = create_git_commit_sha(
@@ -25,10 +35,10 @@ def test_git_revert(git_repo, create_git_commit_sha):
         content="broken",
     )
     with scm.for_push("hackbot@mozilla.tld"):
-        scm.revert_commit(target.upper(), CENTURY)
+        scm.revert_commit(target.upper(), CENTURY, reason=reason)
     assert git(git_repo, "rev-parse", "HEAD^{tree}") == base_tree
     assert git(git_repo, "show", "-s", "--format=%B") == (
-        f'Revert "Bug 123 - Break startup"\n\nThis reverts commit {target}.'
+        f"{expected_subject}\n\nThis reverts commit {target}."
     )
     assert git(git_repo, "show", "-s", "--format=%ae") == "pytest@lando.example.net"
     assert git(git_repo, "show", "-s", "--format=%ce") == "hackbot@mozilla.tld"
