@@ -579,10 +579,16 @@ def run_revert_job(
     """Submit reverts of `targets` and run the job, returning it and the checks mock."""
     _user, token = headless_user
 
-    def _run_revert_job(targets: list[str], check_errors: tuple[str, ...] = ()):
+    def _run_revert_job(
+        targets: list[str], check_errors: tuple[str, ...] = (), **fields: str
+    ):
         response = client.post(
             f"/api/repo/{revert_repo.name}",
-            data={"actions": [{"action": "revert", "commit": t} for t in targets]},
+            data={
+                "actions": [
+                    {"action": "revert", "commit": t, **fields} for t in targets
+                ]
+            },
             content_type="application/json",
             headers={"Authorization": f"Bearer {token}"},
         )
@@ -641,6 +647,24 @@ def test_automation_revert_lands(
     )
     checks.assert_called_once()
     assert Push.objects.filter(repo=revert_repo).exists()
+
+
+@pytest.mark.django_db
+def test_automation_revert_reason(revert_repo, commit_contents, run_revert_job):
+    shas = commit_contents(["base\n", "broken\n"])
+    job, _checks = run_revert_job(
+        [shas[1]], failed_task_type="xpcshell", failed_test_path="dom/test/test_a.js"
+    )
+    assert job.status == JobStatus.LANDED, job.error
+    assert (
+        subprocess.check_output(
+            ["git", "show", "-s", "--format=%s", "HEAD"],
+            cwd=revert_repo.pull_path,
+            text=True,
+        ).strip()
+        == 'Revert "Bug 123 - Startup change" '
+        "for causing xpcshell failures in dom/test/test_a.js"
+    )
 
 
 @pytest.mark.django_db
