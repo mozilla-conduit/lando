@@ -15,6 +15,7 @@ from lando.api.legacy.revisions import (
     get_bug_id_for_stack_tips,
     seed_revisions_from_phabricator,
 )
+from lando.api.legacy.uplift_wontfix import wontfix_trains
 from lando.api.legacy.validation import parse_revision_ids, revision_id_to_int
 from lando.main.auth import force_auth_refresh, require_phabricator_api_key
 from lando.main.models import LandingJob, Profile, Repo
@@ -101,6 +102,16 @@ class UpliftRequestView(LandoView):
             messages.add_message(request, messages.ERROR, MISSING_BUG_NUMBER_ERROR)
             return redirect(request.META.get("HTTP_REFERER"))
 
+        wontfix = [train.repo_name for train in wontfix_trains(bug_id, repositories)]
+        if wontfix and not uplift_request_form.cleaned_data["acknowledge_wontfix"]:
+            messages.add_message(
+                request,
+                messages.ERROR,
+                f"Bug {bug_id} is marked wontfix for {', '.join(wontfix)}. Tick "
+                '"Request uplift anyway" to request it, or deselect the train.',
+            )
+            return redirect(request.META.get("HTTP_REFERER"))
+
         # Create DB rows for the uplift submission.
         with transaction.atomic():
             # Create the assessment form.
@@ -119,6 +130,12 @@ class UpliftRequestView(LandoView):
                 ],
                 target_selection_method=target_selection_method,
                 resolve_conflicts_with_ai=resolve_conflicts_with_ai,
+                wontfix_trains=wontfix,
+                wontfix_reason=(
+                    uplift_request_form.cleaned_data["wontfix_reason"]
+                    if wontfix
+                    else ""
+                ),
             )
 
             # Create `UpliftJob`s and associate with this request.

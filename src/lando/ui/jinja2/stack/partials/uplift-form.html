@@ -91,6 +91,30 @@
                     {# The train-selector widget teleports its guidance messages here,
                        so they render below the version/repository selection. #}
                     <div id="uplift-train-messages"></div>
+                    {% if uplift.wontfix_trains %}
+                        {# Without JavaScript this is always shown. With it, only
+                           while one of the listed trains is ticked. #}
+                        <article class="message is-warning" data-uplift-wontfix>
+                            <div class="message-body">
+                                <p>Bug {{ uplift.bug_id }} is marked <strong>wontfix</strong> for:</p>
+                                {% for train in uplift.wontfix_trains %}
+                                    <p data-wontfix-repo="{{ train.repo_name }}">
+                                        <strong>{{ train.repo_name }}</strong> (Firefox {{ train.version }})
+                                    </p>
+                                {% endfor %}
+                                <p class="mb-3">Check with release management before requesting it.</p>
+                                <label class="checkbox is-block mb-3">
+                                    {{ uplift.request_form.acknowledge_wontfix }}
+                                    {{ uplift.request_form.acknowledge_wontfix.label }}
+                                </label>
+                                <label class="label is-small"
+                                       for="{{ uplift.request_form.wontfix_reason.id_for_label }}">
+                                    {{ uplift.request_form.wontfix_reason.label }}
+                                </label>
+                                {{ uplift.request_form.wontfix_reason }}
+                            </div>
+                        </article>
+                    {% endif %}
                     {% if "resolve_conflicts_with_ai" in uplift.request_form.fields %}
                         {# Set the opt-in apart from the trains, so it doesn't read as one of them. #}
                         <hr>
