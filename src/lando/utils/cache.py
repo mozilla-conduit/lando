@@ -1,13 +1,64 @@
 import functools
-from typing import (
-    Callable,
-    TypeVar,
-)
+from collections.abc import Callable, Hashable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import TypeVar
 
-from django.core.cache import caches
+from django.core.cache import cache, caches
+from django.core.cache.backends.base import DEFAULT_TIMEOUT
 
 # Generic type representing the content being cached.
 T = TypeVar("T")
+K = TypeVar("K", bound=Hashable)
+
+_reads_disabled = ContextVar("lando_cache_reads_disabled", default=False)
+
+
+@contextmanager
+def uncached_reads() -> Iterator[None]:
+    """Fetch the data `get_or_fetch_many` would read from the cache, unless immutable.
+
+    The fetched data is still cached for later reads.
+    """
+    token = _reads_disabled.set(True)
+    try:
+        yield
+    finally:
+        _reads_disabled.reset(token)
+
+
+def get_or_fetch_many(
+    keys: dict[K, str],
+    fetch: Callable[[list[K]], dict[K, T]],
+    timeout: float | None = DEFAULT_TIMEOUT,
+    cacheable: Callable[[K, T], bool] | None = None,
+    immutable: bool = False,
+) -> dict[K, T]:
+    """Return the values of the given items, from the default cache or `fetch`.
+
+    `keys` maps each item to its cache key. `fetch` is called once with the items
+    missing from the cache, and returns their values. Fetched values are cached,
+    those `cacheable` rejects excepted, and returned with the cached ones. Inside
+    `uncached_reads`, only `immutable` values are read from the cache.
+    """
+    if _reads_disabled.get() and not immutable:
+        cached = {}
+    else:
+        cached = cache.get_many(list(keys.values()))
+    values = {item: cached[key] for item, key in keys.items() if key in cached}
+
+    missing = [item for item in keys if item not in values]
+    fetched = fetch(missing) if missing else {}
+    cache.set_many(
+        {
+            keys[item]: value
+            for item, value in fetched.items()
+            if cacheable is None or cacheable(item, value)
+        },
+        timeout=timeout,
+    )
+
+    return values | fetched
 
 
 def cache_method(
