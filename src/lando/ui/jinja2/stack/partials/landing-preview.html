@@ -104,6 +104,11 @@
             {% endfor %}
         </div>
     {% endif %}
+    <h3 class="StackPage-landingPreview-sectionLabel">Priority:</h3>
+    <div class="StackPage-landingPreview-section">
+        A low priority job lets other queued jobs go first, and a high priority one goes ahead of them.
+        {{ form.priority }}
+    </div>
     <h3 class="StackPage-landingPreview-sectionLabel">Warnings:</h3>
     <div class="StackPage-landingPreview-section StackPage-landingPreview-warnings">
         {% if dryrun["warnings"] %}

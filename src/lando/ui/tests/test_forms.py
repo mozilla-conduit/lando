@@ -1,6 +1,7 @@
 import pytest
 from django.contrib.auth.models import User
 
+from lando.main.models.jobs import JobPriority
 from lando.ui.legacy.forms import (
     TransplantRequestForm,
     UpliftAssessmentLinkForm,
@@ -140,3 +141,33 @@ def test__TransplantRequestForm(data, mailbox, errors):
             assert "author_email" not in form.cleaned_data
     else:
         assert form.errors == errors
+
+
+@pytest.mark.parametrize(
+    "submitted,priority",
+    (
+        (None, JobPriority.NORMAL),
+        ("-1", JobPriority.LOW),
+        ("0", JobPriority.NORMAL),
+        ("1", JobPriority.HIGH),
+    ),
+)
+def test_TransplantRequestForm_priority(submitted, priority):
+    data = {"landing_path": "[]"}
+    if submitted is not None:
+        data["priority"] = submitted
+
+    form = TransplantRequestForm(data)
+    form.is_valid()
+
+    assert form.cleaned_data["priority"] == priority
+
+
+@pytest.mark.parametrize("submitted", ("2", "5", "1000", "-2", "urgent"))
+def test_TransplantRequestForm_priority_rejects_other_values(submitted):
+    form = TransplantRequestForm({"landing_path": "[]", "priority": submitted})
+
+    assert "priority" in form.errors, (
+        "Only the priorities users can choose should be accepted, so that nobody "
+        "can jump the queue."
+    )

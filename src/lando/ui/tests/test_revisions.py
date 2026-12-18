@@ -1,3 +1,4 @@
+import re
 from typing import Any, Callable
 from unittest import mock
 
@@ -167,3 +168,24 @@ def test_RevisionView_get_from_middle_revision(
 
     assert len(jobs) == 1
     assert jobs[0].id == t.id
+
+
+@pytest.mark.django_db(transaction=True)
+def test_RevisionView_landing_preview_priority_defaults_to_normal(
+    authenticated_client: Client,
+    needs_data_classification_project: dict[str, Any],
+    mocked_repo_config: mock.Mock,
+    release_management_project,
+    phabdouble: PhabricatorDouble,
+):
+    phab_repo = phabdouble.repo(name="mozilla-central")
+    revision = phabdouble.revision(diff=phabdouble.diff(), repo=phab_repo)
+    phabdouble.reviewer(revision, phabdouble.user(username="reviewer"))
+
+    response = authenticated_client.get(f"/D{revision['id']}/")
+
+    radios = re.findall(r'<input type="radio" name="priority"[^>]*>', response.text)
+    assert len(radios) == 3, "The landing preview should offer three priorities."
+    assert [radio for radio in radios if "checked" in radio] == [
+        radio for radio in radios if 'value="0"' in radio
+    ], "Normal priority should be selected by default."
