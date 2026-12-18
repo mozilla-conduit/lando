@@ -6,7 +6,7 @@ from typing import Any
 
 from django.conf import settings
 from django.db import models, transaction
-from django.db.models import Q, QuerySet
+from django.db.models import F, Q, QuerySet
 from mots.config import FileConfig
 from mots.directory import Directory
 
@@ -282,19 +282,23 @@ class LandingJob(BaseJob):
 
     def add_revisions(self, revisions: list[Revision]):
         """Associate a list of revisions with job."""
-        for revision in revisions:
-            self.unsorted_revisions.add(revision)
+        self.unsorted_revisions.add(*revisions)
 
     def sort_revisions(self, revisions: list[Revision]):
         """Sort the associated revisions based on provided list."""
-        if len(revisions) != len(self.unsorted_revisions.all()):
+        if len(revisions) != self.unsorted_revisions.count():
             raise ValueError("List of revisions does not match associated revisions")
 
         # Update association table records with correct index values.
-        for index, revision in enumerate(revisions):
-            RevisionLandingJob.objects.filter(
-                revision=revision, landing_job=self
-            ).update(index=index)
+        indexes = {revision.id: index for index, revision in enumerate(revisions)}
+        associations = [
+            association
+            for association in RevisionLandingJob.objects.filter(landing_job=self)
+            if association.revision_id in indexes
+        ]
+        for association in associations:
+            association.index = indexes[association.revision_id]
+        RevisionLandingJob.objects.bulk_update(associations, ["index"])
 
     @property
     def revisions(self) -> QuerySet:
@@ -303,10 +307,14 @@ class LandingJob(BaseJob):
     def set_landed_revision_diffs(self):
         """Assign diff_ids, if available, to each association row."""
         # Update association table records with current diff_id values.
-        for revision in self.unsorted_revisions.all():
+        associations = list(
             RevisionLandingJob.objects.filter(
-                revision=revision, landing_job=self
-            ).update(diff_id=revision.diff_id)
+                landing_job=self, revision__isnull=False
+            ).annotate(current_diff_id=F("revision__diff_id"))
+        )
+        for association in associations:
+            association.diff_id = association.current_diff_id
+        RevisionLandingJob.objects.bulk_update(associations, ["diff_id"])
 
     def set_landed_commit_ids(self):
         """Assign `commit_id`, if available, to each association row."""

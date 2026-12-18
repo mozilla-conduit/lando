@@ -1,5 +1,9 @@
+import contextvars
+import hashlib
 import json
 import logging
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import (
     datetime,
     timezone,
@@ -11,6 +15,7 @@ from enum import (
 from json.decoder import JSONDecodeError
 from typing import (
     Any,
+    Callable,
     Iterable,
     Optional,
     Self,
@@ -19,9 +24,15 @@ from typing import (
 import requests
 from django.conf import settings
 
+from lando.utils.profiling import marker
+
 logger = logging.getLogger(__name__)
 
 PHABRICATOR_API_KEY_HEADER = "X-Phabricator-API-Key"
+
+PARALLEL_CONDUIT_MAX_WORKERS = 4
+PARALLEL_CONDUIT_PROCESS_LIMIT = 8
+_parallel_conduit_slots = threading.BoundedSemaphore(PARALLEL_CONDUIT_PROCESS_LIMIT)
 
 
 @unique
@@ -200,7 +211,10 @@ class PhabricatorClient:
         logger.debug("call to conduit", extra=extra_data)
 
         try:
-            response = self.session.post(self.api_url + method, data=data).json()
+            with marker(
+                "Conduit", lambda: conduit_marker_text(method, extra_data["params"])
+            ):
+                response = self.session.post(self.api_url + method, data=data).json()
         except requests.RequestException as exc:
             raise PhabricatorCommunicationException(
                 "An error occurred when communicating with Phabricator"
@@ -322,6 +336,11 @@ class PhabricatorClient:
         """
         return datetime.fromtimestamp(int(timestamp), timezone.utc)
 
+    @property
+    def viewer_key(self) -> str:
+        """A hash of the API token, for cache keys of data that depends on the viewer."""
+        return hashlib.sha256(self.api_token.encode("utf-8")).hexdigest()
+
     def verify_api_token(self) -> dict | None:
         """Verifies that the api token is valid.
 
@@ -357,6 +376,19 @@ class PhabricatorAPIException(Exception):
 
 class PhabricatorCommunicationException(PhabricatorAPIException):
     """Exception when communicating with Phabricator fails."""
+
+
+def conduit_marker_text(method: str, params: dict) -> str:
+    """Describe a Conduit call by its method and the size of its list parameters."""
+    details = [
+        f"{name}={len(value)}" if isinstance(value, list) else f"{name}={value}"
+        for name, value in (params | params.get("constraints", {})).items()
+        if isinstance(value, list)
+        or (isinstance(value, int) and name not in ("limit", "after", "before"))
+    ]
+    if params.get("after"):
+        details.append("next page")
+    return " ".join([method, *details])
 
 
 def result_list_to_phid_dict(
@@ -411,3 +443,34 @@ def can_view_revisions(phab: PhabricatorClient, revision_ids: set[int]) -> bool:
     if hidden_ids:
         logger.debug(f"Revisions {sorted(hidden_ids)} are not visible to the user.")
     return not hidden_ids
+
+
+def call_conduit_in_parallel(
+    phab: PhabricatorClient,
+    fn: Callable[[PhabricatorClient, Any], Any],
+    items: Iterable[Any],
+    max_workers: int = PARALLEL_CONDUIT_MAX_WORKERS,
+) -> list[Any]:
+    """Return `fn(client, item)` for each item, running the calls concurrently.
+
+    Results are returned in the same order as `items`. Each worker thread uses its
+    own `PhabricatorClient` with the same URL and API token as `phab`, since a
+    `requests.Session` is not guaranteed to be thread safe. `fn` must not access
+    the database, as worker threads don't manage database connections. Across all
+    calls, at most `PARALLEL_CONDUIT_PROCESS_LIMIT` items run at once per process.
+    """
+    items = list(items)
+    if len(items) <= 1:
+        return [fn(phab, item) for item in items]
+
+    thread_state = threading.local()
+
+    def run(item: Any) -> Any:  # noqa: ANN401
+        if not hasattr(thread_state, "client"):
+            thread_state.client = PhabricatorClient(phab.url_base, phab.api_token)
+        with _parallel_conduit_slots:
+            return fn(thread_state.client, item)
+
+    context = contextvars.copy_context()
+    with ThreadPoolExecutor(max_workers=min(max_workers, len(items))) as executor:
+        return list(executor.map(lambda item: context.copy().run(run, item), items))

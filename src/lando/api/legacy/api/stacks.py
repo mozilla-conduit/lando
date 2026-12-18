@@ -7,9 +7,12 @@ from django.http import Http404
 
 from lando.api.legacy.commit_message import format_commit_message
 from lando.api.legacy.projects import (
+    RELMAN_PROJECT_SLUG,
     get_data_policy_review_phid,
+    get_project_phid,
     get_release_managers,
     get_sec_approval_project_phid,
+    prefetch_landing_check_project_phids,
 )
 from lando.api.legacy.reviews import (
     approvals_for_commit_message,
@@ -26,18 +29,18 @@ from lando.api.legacy.revisions import (
     serialize_status,
 )
 from lando.api.legacy.stacks import (
-    REVISION_ATTACHMENTS,
     RevisionStack,
-    build_stack_graph,
-    request_extended_revision_data,
+    fetch_stack,
 )
 from lando.api.legacy.transplants import (
+    StackAssessmentState,
     build_stack_assessment_state,
     run_landing_checks,
 )
 from lando.main.models import Repo
 from lando.main.models.revision import Revision
 from lando.utils.phabricator import PhabricatorClient
+from lando.utils.profiling import marker
 
 logger = logging.getLogger(__name__)
 
@@ -50,27 +53,29 @@ def get(phab: PhabricatorClient, revision_id: int) -> dict[str, Any]:
     Args:
         revision_id: (int) ID of the revision in 'D{number}' format
     """
-    revision = phab.call_conduit(
-        "differential.revision.search",
-        constraints={"ids": [revision_id]},
-        attachments=REVISION_ATTACHMENTS,
-    )
-    revision = phab.single(revision, "data", none_when_empty=True)
-    if revision is None:
-        raise Http404(HTTP_404_STRING)
+    stack, _stack_state = get_with_assessment_state(phab, revision_id)
+    return stack
 
-    nodes, edges = build_stack_graph(revision)
+
+@marker("stacks.get_with_assessment_state", "D{revision_id}")
+def get_with_assessment_state(
+    phab: PhabricatorClient, revision_id: int
+) -> tuple[dict[str, Any], StackAssessmentState]:
+    """Get the stack a revision is part of, and the state used to assess it.
+
+    The state can be passed to `transplants.dryrun_from_state` to assess a
+    landing request without fetching the stack again.
+    """
+    prefetch_landing_check_project_phids(phab)
     try:
-        stack_data = request_extended_revision_data(
-            phab, list(nodes), fetched_revision=revision
-        )
+        stack_data, edges = fetch_stack(phab, revision_id)
     except ValueError:
         raise Http404(HTTP_404_STRING)
 
     supported_repos = Repo.get_mapping()
 
-    release_managers = get_release_managers(phab)
-    if not release_managers:
+    relman_group_phid = get_project_phid(RELMAN_PROJECT_SLUG, phab)
+    if not relman_group_phid:
         raise Exception("Could not find `#release-managers` project on Phabricator.")
 
     data_policy_review_phid = get_data_policy_review_phid(phab)
@@ -78,8 +83,6 @@ def get(phab: PhabricatorClient, revision_id: int) -> dict[str, Any]:
         raise Exception(
             "Could not find `#needs-data-classification` project on Phabricator."
         )
-
-    relman_group_phid = str(phab.expect(release_managers, "phid"))
 
     stack = RevisionStack(set(stack_data.revisions.keys()), edges)
     stack_state = build_stack_assessment_state(
@@ -91,7 +94,7 @@ def get(phab: PhabricatorClient, revision_id: int) -> dict[str, Any]:
         data_policy_review_phid,
     )
     # Run landing checks and update the stack state.
-    run_landing_checks(stack_state)
+    run_landing_checks(stack_state, run_warning_checks=False)
     landable = stack_state.landable_stack.landable_paths()
     uplift_repos = [
         name for name, repo in supported_repos.items() if repo.approval_required
@@ -109,14 +112,25 @@ def get(phab: PhabricatorClient, revision_id: int) -> dict[str, Any]:
     if not sec_approval_project_phid:
         raise Exception("Could not find `#sec-approval` project on Phabricator.")
 
-    relman_phids = {
-        member["phid"]
-        for member in release_managers["attachments"]["members"]["members"]
-    }
+    relman_phids = set()
+    if any(
+        (repo := supported_repos.get(phab_repo["fields"]["shortName"]))
+        and repo.approval_required
+        for phab_repo in stack_data.repositories.values()
+    ):
+        release_managers = get_release_managers(phab)
+        relman_phids = {
+            member["phid"]
+            for member in release_managers["attachments"]["members"]["members"]
+        }
 
     revisions_response = []
+    lando_revisions = Revision.objects.prefetch_related("landing_jobs").in_bulk(
+        [phab_revision["id"] for phab_revision in stack_data.revisions.values()],
+        field_name="revision_id",
+    )
     for _phid, phab_revision in stack_data.revisions.items():
-        lando_revision = Revision.one_or_none(revision_id=phab_revision["id"])
+        lando_revision = lando_revisions.get(phab_revision["id"])
         revision_phid = PhabricatorClient.expect(phab_revision, "phid")
         fields = PhabricatorClient.expect(phab_revision, "fields")
         diff_phid = PhabricatorClient.expect(fields, "diffPHID")
@@ -225,4 +239,4 @@ def get(phab: PhabricatorClient, revision_id: int) -> dict[str, Any]:
         "landable_paths": landable,
         "uplift_repositories": uplift_repos,
         "stack": stack,
-    }
+    }, stack_state
