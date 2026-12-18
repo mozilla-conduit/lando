@@ -129,6 +129,19 @@ $.fn.stack = function () {
         repositoryCheckboxes.on("change", updateRepositoryValidity);
         updateRepositoryValidity();
 
+        // ESR isn't shipped on Android, so hide "Is Android affected?" when every
+        // ticked train is an ESR one. The server records "No" for such requests.
+        function updateAndroidQuestion() {
+            let $checked = repositoryCheckboxes.filter(":checked");
+            let esrOnly =
+                $checked.length > 0 &&
+                $checked.toArray().every((box) => $(box).closest("[data-esr]").length);
+            $(".uplift-request-modal [data-android-question]").prop("hidden", esrOnly);
+        }
+
+        repositoryCheckboxes.on("change", updateAndroidQuestion);
+        updateAndroidQuestion();
+
         // Simple check for time being. If the button exists, assume this is a pull request page.
         // This should be cleaned up as part of bug 1995754.
         var is_pull_request_page = Boolean($("button.post-landing-job").length);

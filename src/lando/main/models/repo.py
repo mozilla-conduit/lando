@@ -339,6 +339,11 @@ class Repo(CryptographyMixin, BaseModel):
     def is_hg(self) -> bool:
         return self.scm_type == SCMType.HG
 
+    @property
+    def is_esr(self) -> bool:
+        """Return True if this is an ESR train, e.g. `firefox-esr140`."""
+        return re.search(r"esr\d+$", self.name) is not None
+
     def __str__(self) -> str:
         if self.is_git:
             return f"{self.name}@{self.default_branch} ({self.scm_type})"

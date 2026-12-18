@@ -94,6 +94,23 @@ def test__models__Repo__scm_not_calculated_when_preset(
 
 
 @pytest.mark.parametrize(
+    "name,expected",
+    [
+        ("firefox-esr140", True),
+        ("firefox-esr115", True),
+        ("esr153", True),
+        ("firefox-beta", False),
+        ("firefox-release", False),
+        ("firefox-esr140-try", False),
+    ],
+)
+def test__models__Repo__is_esr(name, expected):
+    assert Repo(name=name).is_esr is expected, (
+        f"`{name}` should{'' if expected else ' not'} be an ESR repo."
+    )
+
+
+@pytest.mark.parametrize(
     "path_suffix, expected_exception",
     [
         ("/valid_path", None),

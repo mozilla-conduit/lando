@@ -140,6 +140,79 @@ function renderUpliftForm() {
     $(".StackPage-stack").stack();
 }
 
+// Render the uplift request form with a beta and an ESR train, next to an assessment
+// modal whose Android question must be left alone.
+function renderUpliftTrains() {
+    document.body.innerHTML = `
+        <div class="StackPage-stack"></div>
+        <div class="uplift-request-modal modal">
+            <form action="/uplift/" method="post">
+                <p class="control"><input type="checkbox" name="repositories" value="firefox-beta"></p>
+                <p class="control" data-esr><input type="checkbox" name="repositories" value="firefox-esr140"></p>
+                <p class="control" data-esr><input type="checkbox" name="repositories" value="firefox-esr115"></p>
+                <div class="field" data-android-question></div>
+            </form>
+        </div>
+        <div class="uplift-assessment-modal modal">
+            <div class="field" data-android-question></div>
+        </div>
+    `;
+    $(".StackPage-stack").stack();
+}
+
+function tickTrain(value, checked) {
+    $(`input[value="${value}"]`).prop("checked", checked).trigger("change");
+}
+
+function isAndroidQuestionHidden(container) {
+    return $(`${container} [data-android-question]`).prop("hidden");
+}
+
+describe("$.fn.stack Android question", () => {
+    test("is hidden only while every ticked train is an ESR one", () => {
+        renderUpliftTrains();
+        expect(
+            isAndroidQuestionHidden(".uplift-request-modal"),
+            "The question shows while no train is ticked.",
+        ).toBe(false);
+
+        tickTrain("firefox-esr140", true);
+        expect(
+            isAndroidQuestionHidden(".uplift-request-modal"),
+            "The question hides for a lone ESR train.",
+        ).toBe(true);
+
+        tickTrain("firefox-esr115", true);
+        expect(
+            isAndroidQuestionHidden(".uplift-request-modal"),
+            "The question stays hidden for several ESR trains.",
+        ).toBe(true);
+
+        tickTrain("firefox-beta", true);
+        expect(
+            isAndroidQuestionHidden(".uplift-request-modal"),
+            "The question returns once a non-ESR train is ticked too.",
+        ).toBe(false);
+
+        tickTrain("firefox-beta", false);
+        expect(
+            isAndroidQuestionHidden(".uplift-request-modal"),
+            "The question hides again when only ESR trains remain.",
+        ).toBe(true);
+    });
+
+    test("is left alone in the assessment modals", () => {
+        renderUpliftTrains();
+
+        tickTrain("firefox-esr140", true);
+
+        expect(
+            isAndroidQuestionHidden(".uplift-assessment-modal"),
+            "An assessment has no trains, so its question always shows.",
+        ).toBe(false);
+    });
+});
+
 describe("$.fn.stack uplift request form", () => {
     test("submitting disables the button so it can't be submitted twice", () => {
         renderUpliftForm();

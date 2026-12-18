@@ -13,6 +13,7 @@ from lando.main.models.uplift import (
     UpliftAssessment,
     UpliftTargetSelectionMethod,
     YesNoChoices,
+    YesNoUnknownChoices,
 )
 
 
@@ -200,6 +201,19 @@ class UpliftRequestForm(UpliftAssessmentForm):
         # Without the field, the form neither renders nor accepts the opt-in.
         if not is_uplift_resolution_enabled():
             del self.fields["resolve_conflicts_with_ai"]
+
+    def clean(self):
+        """Record that Android isn't affected when only ESR trains are targeted.
+
+        ESR isn't shipped on Android, so the question is hidden for such requests
+        and its answer can't be left to whatever the hidden input holds.
+        """
+        super().clean()
+
+        repositories = self.cleaned_data.get("repositories")
+        if repositories and all(repo.is_esr for repo in repositories):
+            self.cleaned_data["is_android_affected"] = YesNoUnknownChoices.NO
+            self.errors.pop("is_android_affected", None)
 
     def clean_target_selection_method(self) -> str:
         """Default an absent selection method to the server-rendered fallback."""

@@ -5,10 +5,13 @@ from collections.abc import Callable
 from io import StringIO
 from pathlib import Path
 from unittest import mock
+from urllib.parse import urlencode
 
 import pytest
 import requests
 from django.contrib.messages import get_messages
+from django.http import QueryDict
+from django.template import engines
 from django.test import override_settings
 from django.urls import reverse
 from packaging.version import (
@@ -411,6 +414,74 @@ def test_uplift_request_form_ticks_ai_conflict_resolution_by_default(
     assert UpliftRequestForm()["resolve_conflicts_with_ai"].value() is True, (
         "The Hackbot opt-in should start ticked, so requesters opt out rather than in."
     )
+
+
+@pytest.mark.parametrize(
+    "repo_names,android_answer,expected_answer",
+    [
+        (["firefox-esr140"], "yes", "no"),
+        (["firefox-esr115", "firefox-esr140"], "yes", "no"),
+        (["firefox-esr140"], None, "no"),
+        (["firefox-esr140", "firefox-beta"], "yes", "yes"),
+        (["firefox-beta"], "unknown", "unknown"),
+        (["firefox-beta"], None, None),
+    ],
+)
+@pytest.mark.django_db
+def test_uplift_request_form_answers_android_for_esr_only_requests(
+    repo_mc,
+    create_patch_revision,
+    normal_patch,
+    repo_names,
+    android_answer,
+    expected_answer,
+):
+    for name in ["firefox-esr115", "firefox-esr140", "firefox-beta"]:
+        repo_mc(scm_type=SCMType.GIT, name=name, approval_required=True)
+    revision = create_patch_revision(1, patch=normal_patch(0))
+
+    form_data = {
+        "source_revisions": [revision.revision_id],
+        "repositories": repo_names,
+    } | UPLIFT_ASSESSMENT_ANSWERS
+    del form_data["is_android_affected"]
+    if android_answer:
+        form_data["is_android_affected"] = android_answer
+
+    form = UpliftRequestForm(QueryDict(urlencode(form_data, doseq=True)))
+
+    if expected_answer is None:
+        assert not form.is_valid(), (
+            "Android must be answered when ESR isn't the only target."
+        )
+        assert "is_android_affected" in form.errors, (
+            "The missing Android answer should be reported."
+        )
+        return
+
+    assert form.is_valid(), f"The form should be valid: {form.errors}"
+    assert form.cleaned_data["is_android_affected"] == expected_answer, (
+        "ESR-only requests should record that Android isn't affected, "
+        "and any other request should keep the submitted answer."
+    )
+
+
+@pytest.mark.django_db
+def test_uplift_request_form_template_can_tell_esr_trains_apart(repo_mc):
+    for name in ["firefox-esr140", "firefox-beta"]:
+        repo_mc(scm_type=SCMType.GIT, name=name, approval_required=True)
+
+    # The expression `uplift-form.html` uses to mark ESR trains for the JavaScript.
+    template = engines["jinja2"].from_string(
+        "{% for checkbox in form.repositories %}"
+        "{{ checkbox.data.value.instance.name }}="
+        "{{ checkbox.data.value.instance.is_esr }};"
+        "{% endfor %}"
+    )
+
+    assert template.render({"form": UpliftRequestForm()}) == (
+        "firefox-beta=False;firefox-esr140=True;"
+    ), "The template should be able to tell which train checkboxes are ESR."
 
 
 def test_create_uplift_bug_update_payload():
