@@ -506,8 +506,8 @@ def fetch_raw_diff_and_save(
 ) -> Revision:
     """Fetch the raw diff from Phabricator and save a `Revision` record.
 
-    This is the shared core for building `Revision` objects from Phabricator
-    data, used by both the regular landing flow and the uplift request flow.
+    This is used by the uplift request flow. The landing flow fetches the raw
+    diffs of a stack together and calls `save_revision_from_raw_diff`.
 
     Args:
         phab: A PhabricatorClient instance.
@@ -517,12 +517,33 @@ def fetch_raw_diff_and_save(
         mailbox: A tuple consisting of the author name and email.
     """
     diff_id = PhabricatorClient.expect(diff, "id")
+    logger.debug("Fetching raw diff for D%s (diff %s).", revision_id, diff_id)
+    raw_diff = phab.call_conduit("differential.getrawdiff", diffID=diff_id)
+    return save_revision_from_raw_diff(
+        revision_id, diff, commit_message, raw_diff, mailbox=mailbox
+    )
+
+
+def save_revision_from_raw_diff(
+    revision_id: int,
+    diff: dict,
+    commit_message: str,
+    raw_diff: str,
+    mailbox: tuple[str, str] | None = None,
+) -> Revision:
+    """Save a `Revision` record with the patch built from the given raw diff.
+
+    Args:
+        revision_id: The integer revision ID (e.g. 123 for D123).
+        diff: A Phabricator diff dict with the `commits` attachment.
+        commit_message: The full commit message to embed in the patch.
+        raw_diff: The raw diff of `diff`, as `differential.getrawdiff` returns it.
+        mailbox: A tuple consisting of the author name and email.
+    """
+    diff_id = PhabricatorClient.expect(diff, "id")
     author_name, author_email = mailbox or select_diff_author(diff)
     base_revision = get_base_revision_from_diff(diff)
     first_public_parent = get_first_public_parent_from_diff(diff)
-
-    logger.debug("Fetching raw diff for D%s (diff %s).", revision_id, diff_id)
-    raw_diff = phab.call_conduit("differential.getrawdiff", diffID=diff_id)
 
     patch_data = {
         "author_name": author_name or "",

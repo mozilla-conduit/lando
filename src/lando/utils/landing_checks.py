@@ -2,6 +2,7 @@ import re
 from abc import ABC, abstractmethod
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from typing import TypedDict
 
 import requests
 import rs_parsepatch
@@ -27,6 +28,14 @@ from lando.main.scm.helpers import PatchHelper
 def wrap_filenames(filenames: list[str]) -> str:
     """Convert a list of filenames to a string with names wrapped in backticks."""
     return ",".join(f"`{filename}`" for filename in filenames)
+
+
+class ChangedFile(TypedDict):
+    """A file a diff changes, as `rs-parsepatch` parses it, keeping the keys the
+    diff checks read."""
+
+    filename: str
+    modes: dict
 
 
 @dataclass
@@ -70,7 +79,7 @@ class PatchCheck(Check, ABC):
     commit_message: str | None = None
 
     @abstractmethod
-    def next_diff(self, diff: dict):
+    def next_diff(self, diff: ChangedFile):
         """Pass the next `rs_parsepatch` diff `dict` into the check."""
 
     @abstractmethod
@@ -143,7 +152,7 @@ class PreventPathCheckMixin(ABC):
 
         return error
 
-    def next_diff(self, diff: dict):
+    def next_diff(self, diff: ChangedFile):
         """Pass the next `rs_parsepatch` diff `dict` into the check."""
         if not self.commit_message:
             return
@@ -246,7 +255,7 @@ class PreventSubmodulesCheck(PatchCheck):
 
     includes_gitmodules: bool = False
 
-    def next_diff(self, diff: dict):
+    def next_diff(self, diff: ChangedFile):
         """Check if a diff adds the `.gitmodules` file."""
         if diff["filename"] == ".gitmodules":
             self.includes_gitmodules = True
@@ -275,7 +284,7 @@ class PreventHgDirectoryCheck(PatchCheck):
     def description(cls) -> str:
         return "Prevent patches from modifying .hg/ directory."
 
-    def next_diff(self, diff: dict):
+    def next_diff(self, diff: ChangedFile):
         filename = diff["filename"]
         if filename.startswith(".hg/") or filename == ".hg":
             self.hg_files.append(filename)
@@ -309,7 +318,7 @@ class PreventSymlinksCheck(PatchCheck):
 
     symlinked_files: list[str] = field(default_factory=list)
 
-    def next_diff(self, diff: dict):
+    def next_diff(self, diff: ChangedFile):
         modes = diff["modes"]
 
         # Check the file mode on each file and ensure the file is not a symlink.
@@ -344,7 +353,7 @@ class TryTaskConfigCheck(PatchCheck):
 
     includes_try_task_config: bool = False
 
-    def next_diff(self, diff: dict):
+    def next_diff(self, diff: ChangedFile):
         """Check each diff for the `try_task_config.json` file."""
         if diff["filename"] == "try_task_config.json":
             self.includes_try_task_config = True
@@ -364,7 +373,7 @@ class DiffAssessor:
     Diffs should be passed in `rs-parsepatch` format.
     """
 
-    parsed_diff: list[dict]
+    parsed_diff: list[ChangedFile]
     author: str | None = None
     email: str | None = None
     commit_message: str | None = None

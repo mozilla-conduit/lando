@@ -1111,6 +1111,12 @@ class PhabricatorDouble:
             if attachments and attachments.get("projects"):
                 resp["attachments"]["projects"] = {"projectPHIDs": i["projectPHIDs"]}
 
+            if attachments and attachments.get("diff-summary"):
+                resp["attachments"]["diff-summary"] = {
+                    "authorPHIDs": list({d["authorPHID"]: None for d in diffs}),
+                    "repositoryPHIDs": list({d["repositoryPHID"]: None for d in diffs}),
+                }
+
             return deepcopy(resp)
 
         items = []
@@ -1482,6 +1488,13 @@ class PhabricatorDouble:
 
         return to_response(diffs[0])
 
+    @conduit_method("differential.custom.getrawdiffs")
+    def differential_custom_getrawdiffs(self, *, diffIDs):
+        return {
+            str(diff_id): self.differential_getrawdiff(diffID=diff_id)
+            for diff_id in diffIDs
+        }
+
     @conduit_method("differential.creatediff")
     def differential_creatediff(
         self, *, changes, creationMethod, repositoryPHID, **kwargs
@@ -1532,133 +1545,17 @@ class PhabricatorDouble:
         self._diffs[pos] = diff
         return to_response(diff)
 
-    @conduit_method("transaction.search")
-    def transaction_search(
-        self,
-        *,
-        objectIdentifier=None,
-        constraints={},
-        order=None,
-        before=None,
-        after=None,
-        limit=100,
-    ):
-        def to_response(i):
-            # Explicitly tell the developer using the mock that they need to check the
-            # type of transaction they are using and make sure it is serialized
-            # correctly by this function.
-            txn_type = i["type"]
-            if txn_type not in ("comment", "dummy", "reviewers.add", "inline"):
-                raise ValueError(
-                    "PhabricatorDouble transactions do not have support "
-                    'for the "{}" transaction type. '
-                    "If you have added use of a new transaction type please "
-                    "update PhabricatorDouble to support it.".format(txn_type)
-                )
-
-            if txn_type == "reviewers.add":
-                # This type of transaction shows up as "type: null" in the transaction
-                # search results list.
-                txn_type = None
-
-            return deepcopy(
-                {
-                    "id": i["id"],
-                    "phid": i["phid"],
-                    "type": txn_type,
-                    "authorPHID": i["authorPHID"],
-                    "objectPHID": i["objectPHID"],
-                    "dateCreated": i["dateCreated"],
-                    "dateModified": i["dateModified"],
-                    "groupID": i["groupID"],
-                    "comments": i["comments"],
-                    "fields": i["fields"],
-                }
-            )
-
-        items = list(self._transactions)
-
-        if not objectIdentifier:
-            error_info = (
-                'When calling "transaction.search", you must provide an '
-                "object to retrieve transactions for."
-            )
-            raise PhabricatorAPIException(
-                error_info, error_code="ERR-CONDUIT-CORE", error_info=error_info
-            )
-
-        if not objectIdentifier.startswith("PHID-"):
-            # Assume the caller is searching by object name. Find the PHID of the
-            # named object the caller is searching for.
-            matches = [
-                obj for obj in self._phids if obj.get("name") == objectIdentifier
-            ]
-            if not matches:
-                error_info = f'No object "{objectIdentifier}" exists.'
-                raise PhabricatorAPIException(
-                    error_info, error_code="ERR-CONDUIT-CORE", error_info=error_info
-                )
-
-            objectIdentifier = matches[0]["phid"]
-
-        # Transactions are special. You can't retrieve them directly using search. I
-        # don't know why. You have to retrieve the transaction's parent object instead.
-        if objectIdentifier.startswith("PHID-XACT-"):
-            error_info = (
-                '[Invalid Translation!] Object "%s" does not implement "%s", '
-                "so transactions can not be loaded for it."
-            )
-            raise PhabricatorAPIException(
-                error_info, error_code="ERR-CONDUIT-CORE", error_info=error_info
-            )
-
-        # Comments are special. You can't retrieve them directly using search. You
-        # have to retrieve the comment's parent object instead.
-        if objectIdentifier.startswith("PHID-XCMT-"):
-            error_info = f'No object "{objectIdentifier}" exists.'
-            raise PhabricatorAPIException(
-                error_info, error_code="ERR-CONDUIT-CORE", error_info=error_info
-            )
-
-        items = [i for i in items if i["objectPHID"] == objectIdentifier]
-
-        if constraints and "phids" in constraints:
-            phids = constraints["phids"]
-            if not phids:
-                error_info = (
-                    'Constraint "phids" to "transaction.search" requires nonempty list, '
-                    "empty list provided."
-                )
-                raise PhabricatorAPIException(
-                    error_info, error_code="ERR-CONDUIT-CORE", error_info=error_info
-                )
-            items = [i for i in items if i["phid"] in phids]
-
-        if constraints and "authorPHIDs" in constraints:
-            items = [i for i in items if i["authorPHIDs"] in constraints["authorPHIDs"]]
-
-        if after is None:
-            after = 0
-
-        next_page_end = after + limit
-        page = items[after:next_page_end]
-        # Set the 'after' cursor.
-        if len(page) < limit:
-            # This is the last page of results.
-            after = None
-        else:
-            # Set the cursor to the next page of results.
-            after = next_page_end
-
-        return {
-            "data": [to_response(i) for i in page],
-            "cursor": {
-                "limit": limit,
-                "after": after,
-                "before": before,
-                "order": order,
-            },
-        }
+    @conduit_method("differential.custom.revision.unresolved-inlines")
+    def differential_custom_revision_unresolved_inlines(self, *, revisionPHIDs):
+        return sorted(
+            {
+                i["objectPHID"]
+                for i in self._transactions
+                if i["type"] == "inline"
+                and i["objectPHID"] in revisionPHIDs
+                and not i["fields"].get("isDone")
+            }
+        )
 
     @conduit_method("user.search")
     def user_search(
