@@ -1,22 +1,28 @@
 from unittest import mock
 
 import pytest
+from django.core.cache import cache
 from django.http import Http404
 
 from lando.api.legacy.api import stacks
+from lando.api.legacy.projects import project_search
 from lando.api.legacy.stacks import (
     RevisionStack,
     build_stack_graph,
+    get_diffs_by_revision_phid,
     get_landable_repos_for_revision_data,
     get_revisions_by_phid,
     request_extended_revision_data,
+    single_revision,
+    stack_cache_key,
 )
 from lando.api.legacy.transplants import (
     build_stack_assessment_state,
     run_landing_checks,
 )
+from lando.api.legacy.users import user_search
 from lando.main.models import Repo
-from lando.utils.phabricator import PhabricatorRevisionStatus
+from lando.utils.phabricator import PhabricatorClient, PhabricatorRevisionStatus
 
 
 def test_build_stack_graph_single_node(phabdouble):
@@ -176,7 +182,9 @@ def test_request_extended_revision_data_reuses_fetched_revision(phabdouble):
         phab, "call_conduit", wraps=phab.call_conduit
     ) as call_conduit:
         data = request_extended_revision_data(
-            phab, [revision["phid"]], fetched_revision=fetched_revision
+            phab,
+            [revision["phid"]],
+            revisions=single_revision({revision["phid"]}, fetched_revision),
         )
 
         assert data.revisions == {revision["phid"]: fetched_revision}
@@ -200,7 +208,9 @@ def test_request_extended_revision_data_multiple_revisions_ignores_fetched_revis
         phab, "call_conduit", wraps=phab.call_conduit
     ) as call_conduit:
         data = request_extended_revision_data(
-            phab, [r1["phid"], r2["phid"]], fetched_revision=fetched_revision
+            phab,
+            [r1["phid"], r2["phid"]],
+            revisions=single_revision({r1["phid"], r2["phid"]}, fetched_revision),
         )
 
         assert set(data.revisions) == {r1["phid"], r2["phid"]}
@@ -228,12 +238,102 @@ def test_request_extended_revision_data_gets_all_diffs(phabdouble):
 
     first_diff = phabdouble.diff()
     revision = phabdouble.revision(diff=first_diff)
-    latest_diff = phabdouble.diff(revision=revision)
+    latest_diff = phabdouble.diff(
+        revision=revision, author=phabdouble.user(username="other")
+    )
     data = request_extended_revision_data(phab, [revision["phid"]])
 
     assert revision["phid"] in data.revisions
     assert first_diff["phid"] in data.diffs
     assert latest_diff["phid"] in data.diffs
+
+
+def test_request_extended_revision_data_single_author_gets_active_diff(phabdouble):
+    phab = phabdouble.get_phabricator_client()
+
+    first_diff = phabdouble.diff(repo=phabdouble.repo(name="old-repo"))
+    revision = phabdouble.revision(diff=first_diff, repo=phabdouble.repo())
+    latest_diff = phabdouble.diff(revision=revision)
+    data = request_extended_revision_data(phab, [revision["phid"]])
+
+    assert set(data.diffs) == {latest_diff["phid"]}, (
+        "Only the active diff of a revision with one diff author is needed."
+    )
+    assert first_diff["repositoryPHID"] in data.repositories
+
+
+def test_get_diffs_by_revision_phid_cached_per_modification(phabdouble, locmem_cache):
+    phab = phabdouble.get_phabricator_client()
+    r1 = phabdouble.revision()
+    r1_latest_diff = phabdouble.diff(revision=r1)
+    r2 = phabdouble.revision()
+    revisions = get_revisions_by_phid(phab, [r1["phid"], r2["phid"]])
+
+    with mock.patch.object(phab, "call_conduit", wraps=phab.call_conduit) as call:
+        first = get_diffs_by_revision_phid(phab, revisions)
+        second = get_diffs_by_revision_phid(phab, revisions)
+        revisions[r2["phid"]]["fields"]["dateModified"] += 1
+        get_diffs_by_revision_phid(phab, revisions)
+
+    assert r1_latest_diff["phid"] in first
+    assert second == first
+    active_diffs = {
+        phid: revision["fields"]["diffPHID"] for phid, revision in revisions.items()
+    }
+    assert [
+        conduit_call.kwargs["constraints"]["phids"]
+        for conduit_call in call.call_args_list
+    ] == [
+        [active_diffs[r1["phid"]], active_diffs[r2["phid"]]],
+        [active_diffs[r2["phid"]]],
+    ], "Only the diffs of revisions modified since should be requested again."
+
+
+def test_get_diffs_by_revision_phid_waits_for_commits(phabdouble, locmem_cache):
+    phab = phabdouble.get_phabricator_client()
+    revision = phabdouble.revision(diff=phabdouble.diff(commits=[]))
+    revisions = get_revisions_by_phid(phab, [revision["phid"]])
+
+    with mock.patch.object(phab, "call_conduit", wraps=phab.call_conduit) as call:
+        get_diffs_by_revision_phid(phab, revisions)
+        get_diffs_by_revision_phid(phab, revisions)
+
+    assert call.call_count == 2, (
+        "Diffs should not be cached until the active diff has its commits, which "
+        "moz-phab sets after attaching the diff to the revision."
+    )
+
+
+def test_get_diffs_by_revision_phid_batches(phabdouble):
+    phab = phabdouble.get_phabricator_client()
+    other = phabdouble.user(username="other")
+    stack = [phabdouble.revision() for _ in range(11)]
+    for revision in stack:
+        phabdouble.diff(revision=revision, author=other)
+    revisions = get_revisions_by_phid(phab, [r["phid"] for r in stack])
+
+    with mock.patch.object(
+        PhabricatorClient, "call_conduit", wraps=PhabricatorClient.call_conduit
+    ) as call:
+        diffs = get_diffs_by_revision_phid(phab, revisions)
+
+    assert sorted(
+        len(conduit_call.kwargs["constraints"]["revisionPHIDs"])
+        for conduit_call in call.call_args_list
+    ) == [1, 10], "The diffs should be searched for 10 revisions at a time."
+    assert len(diffs) == 2 * len(stack)
+
+
+def test_get_diffs_by_revision_phid_missing_active_diff(phabdouble):
+    phab = phabdouble.get_phabricator_client()
+    revision = phabdouble.revision()
+    revisions = get_revisions_by_phid(phab, [revision["phid"]])
+
+    with (
+        mock.patch("lando.api.legacy.stacks.get_diffs_by_phid", return_value={}),
+        pytest.raises(ValueError, match="active diffs"),
+    ):
+        get_diffs_by_revision_phid(phab, revisions)
 
 
 def test_request_extended_revision_data_diff_and_revision_repo(phabdouble):
@@ -844,6 +944,166 @@ def test_get_landable_repos_for_revision_data(phabdouble, mocked_repo_config):
 
 
 @pytest.mark.django_db
+def test_integrated_stack_endpoint_prefetches_project_phids(
+    user,
+    phabdouble,
+    mocked_repo_config,
+    release_management_project,
+    needs_data_classification_project,
+    sec_approval_project,
+    secure_project,
+    locmem_cache,
+):
+    r1 = phabdouble.revision(repo=phabdouble.repo())
+    phab = phabdouble.get_phabricator_client()
+
+    with mock.patch.object(phab, "call_conduit", wraps=phab.call_conduit) as call:
+        stacks.get(phab, r1["id"])
+
+    slug_lookups = [
+        conduit_call.kwargs["constraints"]["slugs"]
+        for conduit_call in call.call_args_list
+        if conduit_call.args[0] == "project.search"
+        and "slugs" in conduit_call.kwargs["constraints"]
+        and "attachments" not in conduit_call.kwargs
+    ]
+    existing = {"needs-data-classification", "sec-approval", "secure-revision"}
+    assert existing <= set(slug_lookups[0]), "The first lookup should cover the stack."
+    assert not existing & {slug for slugs in slug_lookups[1:] for slug in slugs}, (
+        "Projects found by the first lookup should not be looked up again."
+    )
+
+
+@pytest.mark.parametrize(
+    "repo_name,fetches_release_managers",
+    [("mozilla-central", False), ("mozilla-uplift", True)],
+)
+@pytest.mark.django_db
+def test_integrated_stack_endpoint_fetches_release_managers_for_uplift(
+    user,
+    phabdouble,
+    mocked_repo_config,
+    release_management_project,
+    needs_data_classification_project,
+    sec_approval_project,
+    secure_project,
+    repo_name,
+    fetches_release_managers,
+):
+    r1 = phabdouble.revision(repo=phabdouble.repo(name=repo_name))
+    phab = phabdouble.get_phabricator_client()
+
+    with mock.patch.object(phab, "call_conduit", wraps=phab.call_conduit) as call:
+        stacks.get(phab, r1["id"])
+
+    member_lookups = [
+        conduit_call
+        for conduit_call in call.call_args_list
+        if conduit_call.kwargs.get("attachments", {}).get("members")
+    ]
+    assert bool(member_lookups) is fetches_release_managers, (
+        "The release managers are only needed for repositories that take uplifts."
+    )
+
+
+@pytest.mark.django_db
+def test_integrated_stack_endpoint_reuses_cached_stack_revisions(
+    user,
+    phabdouble,
+    mocked_repo_config,
+    release_management_project,
+    needs_data_classification_project,
+    sec_approval_project,
+    secure_project,
+    locmem_cache,
+):
+    repo = phabdouble.repo()
+    r1 = phabdouble.revision(repo=repo)
+    r2 = phabdouble.revision(repo=repo, depends_on=[r1])
+    phab = phabdouble.get_phabricator_client()
+
+    def lookups_by_id() -> int:
+        return sum(
+            "ids" in conduit_call.kwargs.get("constraints", {})
+            for conduit_call in call.call_args_list
+            if conduit_call.args[0] == "differential.revision.search"
+        )
+
+    with mock.patch.object(phab, "call_conduit", wraps=phab.call_conduit) as call:
+        stacks.get(phab, r2["id"])
+        assert lookups_by_id() == 1
+        stacks.get(phab, r2["id"])
+        assert lookups_by_id() == 1, "The second load should reuse the stack's PHIDs."
+
+        r3 = phabdouble.revision(repo=repo, depends_on=[r2])
+        result = stacks.get(phab, r2["id"])
+        assert lookups_by_id() == 2, "A changed stack should be looked up again."
+
+    assert {revision["phid"] for revision in result["revisions"]} == {
+        r1["phid"],
+        r2["phid"],
+        r3["phid"],
+    }
+
+
+@pytest.mark.django_db
+def test_integrated_stack_endpoint_ignores_missing_cached_stack_revisions(
+    user,
+    phabdouble,
+    mocked_repo_config,
+    release_management_project,
+    needs_data_classification_project,
+    sec_approval_project,
+    secure_project,
+    locmem_cache,
+):
+    repo = phabdouble.repo()
+    r1 = phabdouble.revision(repo=repo)
+    r2 = phabdouble.revision(repo=repo, depends_on=[r1])
+    phab = phabdouble.get_phabricator_client()
+    cache.set(
+        stack_cache_key(r2["id"]),
+        sorted([r1["phid"], r2["phid"], "PHID-DREV-deleted"]),
+    )
+
+    result = stacks.get(phab, r2["id"])
+
+    assert {revision["phid"] for revision in result["revisions"]} == {
+        r1["phid"],
+        r2["phid"],
+    }, "A stack with a cached revision that cannot be found should be looked up."
+    assert cache.get(stack_cache_key(r2["id"])) == sorted([r1["phid"], r2["phid"]])
+
+
+@pytest.mark.django_db
+def test_integrated_stack_endpoint_skips_warning_checks(
+    user,
+    phabdouble,
+    mocked_repo_config,
+    release_management_project,
+    needs_data_classification_project,
+    sec_approval_project,
+    secure_project,
+):
+    r1 = phabdouble.revision(repo=phabdouble.repo())
+    phab = phabdouble.get_phabricator_client()
+    check = mock.Mock(return_value=None, __name__="warning_check")
+
+    with (
+        mock.patch("lando.api.legacy.transplants.WARNING_CHECKS", [check]),
+        mock.patch.object(
+            PhabricatorClient, "call_conduit", wraps=PhabricatorClient.call_conduit
+        ) as call,
+    ):
+        stacks.get(phab, r1["id"])
+
+    check.assert_not_called()
+    assert "differential.custom.revision.unresolved-inlines" not in [
+        c.args[0] for c in call.call_args_list
+    ], "The data only the warning checks read should not be fetched."
+
+
+@pytest.mark.django_db
 def test_integrated_stack_endpoint_simple(
     user,
     phabdouble,
@@ -1092,3 +1352,58 @@ def test_revisionstack_iter_stack_no_valid_path_raises():
         ValueError, match="Could not walk from a root node to nonexistent"
     ):
         list(stack.iter_stack_from_root("nonexistent"))
+
+
+def test_user_search_cached(phabdouble, locmem_cache):
+    phab = phabdouble.get_phabricator_client()
+    user = phabdouble.user(username="reviewer")
+    phids = [user["phid"], "PHID-PROJ-notauser", None]
+
+    with mock.patch.object(phab, "call_conduit", wraps=phab.call_conduit) as call:
+        first = user_search(phab, phids)
+        second = user_search(phab, phids)
+
+    assert set(first) == {user["phid"]} and second == first
+    assert [conduit_call.args[0] for conduit_call in call.call_args_list] == [
+        "user.search"
+    ], "Users should be searched once, ignoring PHIDs which are not users."
+
+
+def test_project_search_cached_per_viewer(phabdouble, locmem_cache):
+    project = phabdouble.project("reviewer-group")
+    phab = phabdouble.get_phabricator_client()
+    other_viewer = phabdouble.get_phabricator_client()
+    other_viewer.api_token = "api-other-viewer"
+
+    with mock.patch.object(
+        PhabricatorClient, "call_conduit", wraps=PhabricatorClient.call_conduit
+    ) as call:
+        first = project_search(phab, [project["phid"]])
+        second = project_search(phab, [project["phid"]])
+        project_search(other_viewer, [project["phid"]])
+
+    assert second == first
+    assert [c.args[0] for c in call.call_args_list].count("project.search") == 2, (
+        "Projects should be cached for each viewer separately."
+    )
+
+
+def test_request_extended_revision_data_caches_repositories_per_viewer(
+    phabdouble, locmem_cache
+):
+    revision = phabdouble.revision(repo=phabdouble.repo())
+    phab = phabdouble.get_phabricator_client()
+    other_viewer = phabdouble.get_phabricator_client()
+    other_viewer.api_token = "api-other-viewer"
+
+    with mock.patch.object(
+        PhabricatorClient, "call_conduit", wraps=PhabricatorClient.call_conduit
+    ) as call:
+        first = request_extended_revision_data(phab, [revision["phid"]])
+        second = request_extended_revision_data(phab, [revision["phid"]])
+        request_extended_revision_data(other_viewer, [revision["phid"]])
+
+    assert second.repositories == first.repositories
+    assert [c.args[0] for c in call.call_args_list].count(
+        "diffusion.repository.search"
+    ) == 2, "Repositories should be cached for each viewer separately."

@@ -4,7 +4,7 @@ import pytest
 from django.core.cache import cache
 from django.test import override_settings
 
-from lando.utils.cache import cache_method
+from lando.utils.cache import cache_method, get_or_fetch_many, uncached_reads
 
 
 def sample_cache_key(name: str) -> str:
@@ -68,3 +68,40 @@ def test_cache_method_forwards_timeout():
         expensive_function("Alice")
 
         backend.set.assert_called_once_with("test-cache-Alice", "Hello, Alice!", 60)
+
+
+def test_get_or_fetch_many(locmem_cache):
+    cache.set("key-a", False)
+    fetch = mock.Mock(return_value={"b": [], "c": "fetched"})
+
+    values = get_or_fetch_many(
+        {"a": "key-a", "b": "key-b", "c": "key-c"},
+        fetch,
+        cacheable=lambda item, value: item != "c",
+    )
+
+    assert values == {"a": False, "b": [], "c": "fetched"}, (
+        "False and empty values should be returned like any other value."
+    )
+    fetch.assert_called_once_with(["b", "c"])
+    assert cache.get("key-b") == []
+    assert not cache.has_key("key-c"), "Values `cacheable` rejects are not cached."
+
+    fetch.reset_mock()
+    get_or_fetch_many({"a": "key-a", "b": "key-b"}, fetch)
+    fetch.assert_not_called()
+
+
+def test_get_or_fetch_many_uncached_reads(locmem_cache):
+    cache.set("key-a", "stale")
+    cache.set("key-b", "immutable")
+
+    with uncached_reads():
+        values = get_or_fetch_many({"a": "key-a"}, lambda items: {"a": "fresh"})
+        immutable = get_or_fetch_many(
+            {"b": "key-b"}, lambda items: {"b": "fetched"}, immutable=True
+        )
+
+    assert values == {"a": "fresh"}
+    assert cache.get("key-a") == "fresh", "Fresh values should still be cached."
+    assert immutable == {"b": "immutable"}, "Immutable values should be read."

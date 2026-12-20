@@ -7,9 +7,19 @@ import pytest
 import requests
 from django.contrib.auth.models import Permission, User
 from django.core.cache import cache
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 
+from lando.api.legacy import api as legacy_api
 from lando.api.legacy.api import transplants as legacy_api_transplants
-from lando.api.legacy.projects import TICK_TOCK_PROJ_SLUG
+from lando.api.legacy.projects import SEC_PROJ_SLUG, TICK_TOCK_PROJ_SLUG
+from lando.api.legacy.stacks import (
+    RevisionData,
+    get_parsed_diffs,
+    parsed_diff_cache_key,
+    request_extended_revision_data,
+)
+from lando.api.legacy.transactions import get_revisions_with_unresolved_comments
 from lando.api.legacy.transplants import (
     RevisionWarning,
     StackAssessment,
@@ -47,7 +57,12 @@ from lando.main.models.revision import Revision
 from lando.main.scm import SCMType
 from lando.main.support import LegacyAPIException
 from lando.utils.landing_checks import PreventDotGithubCheck
-from lando.utils.phabricator import PhabricatorRevisionStatus, ReviewerStatus
+from lando.utils.phabricator import (
+    PhabricatorClient,
+    PhabricatorCommunicationException,
+    PhabricatorRevisionStatus,
+    ReviewerStatus,
+)
 from lando.utils.tasks import admin_remove_phab_project
 
 
@@ -757,6 +772,59 @@ def test_confirmation_token_warning_order():
         == StackAssessment.confirmation_token(w)
         for w in (warnings_b, reversed(warnings_a), reversed(warnings_b))
     )
+
+
+@pytest.mark.django_db(transaction=True)
+def test_integrated_transplant_reads_no_cached_phabricator_data(
+    app,
+    user,
+    phabdouble,
+    release_management_project,
+    needs_data_classification_project,
+    sec_approval_project,
+    secure_project,
+    register_codefreeze_uri,
+    mocked_repo_config,
+    locmem_cache,
+):
+    d1 = phabdouble.diff()
+    r1 = phabdouble.revision(diff=d1, repo=phabdouble.repo(name="mozilla-central"))
+    phabdouble.reviewer(r1, phabdouble.user(username="reviewer"))
+    reviewer_group = phabdouble.project("reviewer-group")
+    phabdouble.reviewer(r1, reviewer_group)
+    phab = phabdouble.get_phabricator_client()
+    legacy_api.stacks.get(phab, r1["id"])
+
+    with mock.patch.object(
+        PhabricatorClient, "call_conduit", wraps=PhabricatorClient.call_conduit
+    ) as call:
+        legacy_api_transplants.post(
+            phab,
+            user,
+            {"landing_path": [{"revision_id": f"D{r1['id']}", "diff_id": d1["id"]}]},
+        )
+
+    methods = [conduit_call.args[0] for conduit_call in call.call_args_list]
+    project_searches = [
+        conduit_call.kwargs.get("constraints", {})
+        for conduit_call in call.call_args_list
+        if conduit_call.args[0] == "project.search"
+    ]
+    assert "differential.diff.search" in methods, (
+        "The diffs cached by the stack page should be fetched again."
+    )
+    assert any(
+        reviewer_group["phid"] in constraints.get("phids", [])
+        for constraints in project_searches
+    ), "The projects cached by the stack page should be fetched again."
+    assert "differential.custom.getrawdiffs" not in methods, (
+        "The files changed by each diff never change, so they should be read from "
+        "the cache."
+    )
+    assert not any(
+        SEC_PROJ_SLUG in constraints.get("slugs", [])
+        for constraints in project_searches
+    ), "Project PHIDs never change, so they should be read from the cache."
 
 
 # bug 1893453.
@@ -1839,7 +1907,6 @@ def test_unresolved_comment_warn(
         comments=["this is done"],
         fields={"isDone": True},
     )
-    # get_inline_comments should filter out unrelated transaction types.
     phabdouble.transaction("dummy", r1)
 
     result = legacy_api_transplants.dryrun(
@@ -1929,7 +1996,6 @@ def test_unresolved_comment_stack(
         fields={"isDone": True},
     )
 
-    # get_inline_comments should filter out unrelated transaction types.
     phabdouble.transaction("dummy", r3)
 
     result = legacy_api_transplants.dryrun(
@@ -1949,6 +2015,199 @@ def test_unresolved_comment_stack(
     )
     assert result["warnings"][0]["display"] == "Revision has unresolved comments.", (
         "the warning display should match warning_unresolved_comments"
+    )
+
+
+def test_get_parsed_diffs_batches(phabdouble):
+    revisions = [phabdouble.revision(diff=phabdouble.diff()) for _ in range(51)]
+    phab = phabdouble.get_phabricator_client()
+    stack_data = request_extended_revision_data(phab, [r["phid"] for r in revisions])
+
+    with mock.patch.object(
+        PhabricatorClient, "call_conduit", wraps=PhabricatorClient.call_conduit
+    ) as mock_call_conduit:
+        parsed_diffs = get_parsed_diffs(phab, stack_data)
+
+    assert sorted(
+        len(call.kwargs["diffIDs"]) for call in mock_call_conduit.call_args_list
+    ) == [1, 25, 25], "The raw diffs should be requested 25 at a time."
+    assert len(parsed_diffs) == len(revisions)
+
+
+def test_get_parsed_diffs_failed_batch_requested_one_at_a_time(phabdouble):
+    revisions = [phabdouble.revision(diff=phabdouble.diff()) for _ in range(3)]
+    phab = phabdouble.get_phabricator_client()
+    stack_data = request_extended_revision_data(phab, [r["phid"] for r in revisions])
+    call_conduit = PhabricatorClient.call_conduit
+    requested = []
+
+    def fail_batches(client, method, **kwargs):
+        requested.append(len(kwargs["diffIDs"]))
+        if len(kwargs["diffIDs"]) > 1:
+            raise PhabricatorCommunicationException("Response too large.")
+        return call_conduit(method, **kwargs)
+
+    with mock.patch.object(PhabricatorClient, "call_conduit", fail_batches):
+        parsed_diffs = get_parsed_diffs(phab, stack_data)
+
+    assert requested == [3, 1, 1, 1], (
+        "A failed batch should be requested one diff at a time."
+    )
+    assert len(parsed_diffs) == len(revisions)
+
+
+def test_get_parsed_diffs_failed_single_diff_raises(phabdouble):
+    revision = phabdouble.revision(diff=phabdouble.diff())
+    phab = phabdouble.get_phabricator_client()
+    stack_data = request_extended_revision_data(phab, [revision["phid"]])
+
+    with (
+        mock.patch.object(
+            PhabricatorClient,
+            "call_conduit",
+            side_effect=PhabricatorCommunicationException("Unreachable."),
+        ),
+        pytest.raises(PhabricatorCommunicationException),
+    ):
+        get_parsed_diffs(phab, stack_data)
+
+
+def test_get_parsed_diffs_cached(phabdouble, locmem_cache):
+    revisions = [phabdouble.revision(diff=phabdouble.diff()) for _ in range(2)]
+    phab = phabdouble.get_phabricator_client()
+    stack_data = request_extended_revision_data(phab, [r["phid"] for r in revisions])
+    diff_ids = [
+        stack_data.diffs[revision["fields"]["diffPHID"]]["id"]
+        for revision in stack_data.revisions.values()
+    ]
+    cache.set(parsed_diff_cache_key(diff_ids[0]), [{"filename": "cached"}])
+
+    with mock.patch.object(
+        PhabricatorClient, "call_conduit", wraps=PhabricatorClient.call_conduit
+    ) as mock_call_conduit:
+        parsed_diffs = get_parsed_diffs(phab, stack_data)
+
+    assert [call.kwargs["diffIDs"] for call in mock_call_conduit.call_args_list] == [
+        diff_ids[1:]
+    ], "Only the diffs missing from the cache should be requested."
+    assert parsed_diffs[diff_ids[0]] == [{"filename": "cached"}]
+    assert parsed_diffs[diff_ids[1]] and all(
+        set(parsed) == {"filename", "modes"} for parsed in parsed_diffs[diff_ids[1]]
+    ), "Only the file names and modes should be kept."
+    assert cache.get(parsed_diff_cache_key(diff_ids[1])) == parsed_diffs[diff_ids[1]]
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("path_length", [1, 2, 3])
+def test_dryrun_from_state_matches_dryrun(
+    user,
+    phabdouble,
+    mocked_repo_config,
+    release_management_project,
+    needs_data_classification_project,
+    path_length,
+):
+    repo = phabdouble.repo()
+    reviewer = phabdouble.user(username="reviewer")
+
+    d1 = phabdouble.diff()
+    r1 = phabdouble.revision(diff=d1, repo=repo)
+    phabdouble.reviewer(r1, reviewer)
+
+    d2 = phabdouble.diff()
+    r2 = phabdouble.revision(diff=d2, repo=repo, depends_on=[r1])
+    phabdouble.transaction(
+        transaction_type="inline",
+        object=r2,
+        comments=["this is not done"],
+        fields={"isDone": False},
+    )
+
+    d3 = phabdouble.diff()
+    r3 = phabdouble.revision(
+        diff=d3, repo=phabdouble.repo(name="not-mozilla-central"), depends_on=[r2]
+    )
+    phabdouble.reviewer(r3, reviewer)
+
+    data = {
+        "landing_path": [
+            {"revision_id": f"D{r['id']}", "diff_id": d["id"]}
+            for r, d in [(r1, d1), (r2, d2), (r3, d3)][:path_length]
+        ]
+    }
+
+    phab = phabdouble.get_phabricator_client()
+    stack, stack_state = legacy_api.stacks.get_with_assessment_state(phab, r3["id"])
+    blocked_before = {
+        phid: list(attrs["blocked"]) for phid, attrs in stack["stack"].nodes.items()
+    }
+
+    result = legacy_api_transplants.dryrun_from_state(stack_state, user, data)
+
+    assert result == legacy_api_transplants.dryrun(phab, user, data), (
+        "Reusing the stack state should give the same assessment as a fresh dryrun."
+    )
+    assert {
+        phid: attrs["blocked"] for phid, attrs in stack["stack"].nodes.items()
+    } == blocked_before, "The dryrun should not modify the stack's blocked reasons."
+
+
+@pytest.mark.django_db
+def test_queries_do_not_grow_with_stack(
+    user,
+    phabdouble,
+    mocked_repo_config,
+    release_management_project,
+    needs_data_classification_project,
+    sec_approval_project,
+    secure_project,
+    make_landing_job,
+    repo_mc,
+):
+    repo = phabdouble.repo()
+    target_repo = repo_mc(SCMType.GIT)
+    phab = phabdouble.get_phabricator_client()
+
+    def count_queries(stack_size: int) -> tuple[int, int]:
+        revisions, diffs = [], []
+        for _ in range(stack_size):
+            diffs.append(phabdouble.diff())
+            revisions.append(
+                phabdouble.revision(
+                    diff=diffs[-1], repo=repo, depends_on=revisions[-1:]
+                )
+            )
+        landing_path = [
+            (revision["id"], diff["id"])
+            for revision, diff in zip(revisions, diffs, strict=True)
+        ]
+        make_landing_job(
+            target_repo=target_repo,
+            landing_path=landing_path,
+            status=JobStatus.LANDED,
+        )
+        for revision_id, diff_id in landing_path:
+            DiffWarning.objects.create(
+                revision_id=revision_id,
+                diff_id=diff_id,
+                group=DiffWarningGroup.GENERAL,
+                data={"message": "warning"},
+            )
+        data = {
+            "landing_path": [
+                {"revision_id": f"D{revision_id}", "diff_id": diff_id}
+                for revision_id, diff_id in landing_path
+            ]
+        }
+        with CaptureQueriesContext(connection) as dryrun_queries:
+            legacy_api_transplants.dryrun(phab, user, data)
+        with CaptureQueriesContext(connection) as stack_queries:
+            legacy_api.stacks.get(phab, revisions[-1]["id"])
+        return len(dryrun_queries), len(stack_queries)
+
+    count_queries(1)
+    assert count_queries(2) == count_queries(6), (
+        "Assessing a stack with landing history should not query for each revision."
     )
 
 
@@ -2733,3 +2992,41 @@ def test_transplant_on_linked_legacy_repo(
     assert job.status == JobStatus.SUBMITTED
     assert job.target_repo == new_repo
     assert job.landed_phabricator_revisions == {1: 1, 2: 2, 3: 3}
+
+
+def test_get_revisions_with_unresolved_comments_cached_per_modification(
+    phabdouble, locmem_cache
+):
+    revisions = {
+        f"PHID-DREV-{n}": {
+            "id": n,
+            "phid": f"PHID-DREV-{n}",
+            "fields": {"dateModified": 1, "diffPHID": f"PHID-DIFF-{n}"},
+        }
+        for n in (1, 2)
+    }
+    stack_data = RevisionData(revisions, {}, {})
+    phab = phabdouble.get_phabricator_client()
+
+    with mock.patch.object(
+        phab,
+        "call_conduit",
+        side_effect=lambda method, revisionPHIDs: [
+            phid for phid in revisionPHIDs if phid == "PHID-DREV-1"
+        ],
+    ) as call_conduit:
+        assert get_revisions_with_unresolved_comments(phab, stack_data) == {
+            "PHID-DREV-1"
+        }
+        assert get_revisions_with_unresolved_comments(phab, stack_data) == {
+            "PHID-DREV-1"
+        }
+        revisions["PHID-DREV-2"]["fields"]["dateModified"] = 2
+        get_revisions_with_unresolved_comments(phab, stack_data)
+
+    assert [
+        conduit_call.kwargs["revisionPHIDs"]
+        for conduit_call in call_conduit.call_args_list
+    ] == [["PHID-DREV-1", "PHID-DREV-2"], ["PHID-DREV-2"]], (
+        "Only revisions not cached as last modified should be requested."
+    )

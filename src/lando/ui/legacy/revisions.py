@@ -41,6 +41,7 @@ from lando.ui.legacy.stacks import Edge, draw_stack_graph, sort_stack_topologica
 from lando.ui.uplift.context import UpliftContext
 from lando.ui.views import LandoView
 from lando.utils.phabricator import PhabricatorClient
+from lando.utils.profiling import marker
 from lando.utils.tasks import set_uplift_request_form_on_revision
 
 logger = logging.getLogger(__name__)
@@ -541,7 +542,9 @@ class RevisionView(LandoView):
         lando_user = request.user
 
         # This is added for backwards compatibility.
-        stack = legacy_api.stacks.get(phab, revision_id)
+        stack, stack_state = legacy_api.stacks.get_with_assessment_state(
+            phab, revision_id
+        )
 
         form = TransplantRequestForm()
         errors = []
@@ -600,8 +603,8 @@ class RevisionView(LandoView):
             ]
             form.fields["landing_path"].initial = landing_path
 
-            dryrun = legacy_api.transplants.dryrun(
-                phab, lando_user, data={"landing_path": landing_path}
+            dryrun = legacy_api.transplants.dryrun_from_state(
+                stack_state, lando_user, data={"landing_path": landing_path}
             )
             form.fields["confirmation_token"].initial = dryrun["confirmation_token"]
             series = list(reversed(series))
@@ -614,10 +617,11 @@ class RevisionView(LandoView):
 
         phids = set(revisions.keys())
         edges = {Edge(child=e[0], parent=e[1]) for e in stack["edges"]}
-        order = sort_stack_topological(
-            phids, edges, key=lambda x: int(revisions[x]["id"][1:])
-        )
-        drawing_width, drawing_rows = draw_stack_graph(phids, edges, order)
+        with marker("draw_stack_graph"):
+            order = sort_stack_topological(
+                phids, edges, key=lambda x: int(revisions[x]["id"][1:])
+            )
+            drawing_width, drawing_rows = draw_stack_graph(phids, edges, order)
 
         # Get the `Repo` object for the current revision.
         revision = revisions[revision_phid]
