@@ -4,7 +4,7 @@ import hashlib
 import json
 import logging
 from collections import namedtuple
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Callable, Self
 
 import networkx as nx
@@ -72,6 +72,7 @@ from lando.utils.phabricator import (
     PhabricatorRevisionStatus,
     ReviewerStatus,
 )
+from lando.utils.profiling import marker
 
 logger = logging.getLogger(__name__)
 
@@ -216,6 +217,24 @@ class StackAssessmentState:
             testing_policy_phid=testing_policy_phid,
             landing_assessment=landing_assessment,
             bugs_by_id=bugs_by_id,
+        )
+
+    def for_landing(self, landing_assessment: LandingAssessmentState) -> Self:
+        """Return a copy of this state for assessing the given landing request.
+
+        The copy reuses the data already fetched for the stack, but has fresh
+        copies of the stack graphs, since running the landing checks modifies them.
+        """
+        stack = RevisionStack(
+            set(self.stack.nodes),
+            {(child, parent) for parent, child in self.stack.edges},
+        )
+
+        return replace(
+            self,
+            stack=stack,
+            landable_stack=copy.deepcopy(stack),
+            landing_assessment=landing_assessment,
         )
 
     def assessment_blocking_pairs(self) -> set[str]:
@@ -1170,7 +1189,10 @@ WARNING_CHECKS = [
 ]
 
 
-def run_landing_checks(stack_state: StackAssessmentState) -> StackAssessment:
+@marker("run_landing_checks")
+def run_landing_checks(
+    stack_state: StackAssessmentState, run_warning_checks: bool = True
+) -> StackAssessment:
     """Build a `StackAssessment` by running landing checks.
 
     Run each landing check and append the result to the `StackAssessment`.
@@ -1191,7 +1213,9 @@ def run_landing_checks(stack_state: StackAssessmentState) -> StackAssessment:
 
     # Run stack-level blocker checks.
     for block in STACK_BLOCKER_CHECKS:
-        if reason := block(stack_state=stack_state):
+        with marker(block.__name__):
+            reason = block(stack_state=stack_state)
+        if reason:
             assessment.blockers.append(reason)
 
     # Get the appropriate list of pairs to run checks against.
@@ -1202,11 +1226,12 @@ def run_landing_checks(stack_state: StackAssessmentState) -> StackAssessment:
     for revision, diff in revision_check_pairs:
         phid = revision["phid"]
         for block in REVISION_BLOCKER_CHECKS:
-            reason = block(
-                revision=revision,
-                diff=diff,
-                stack_state=stack_state,
-            )
+            with marker(block.__name__, f"D{revision['id']}"):
+                reason = block(
+                    revision=revision,
+                    diff=diff,
+                    stack_state=stack_state,
+                )
 
             # Without a reason for blocking, move to the next check.
             if not reason:
@@ -1223,10 +1248,12 @@ def run_landing_checks(stack_state: StackAssessmentState) -> StackAssessment:
                 stack_state.stack.nodes[phid]["blocked"].append(reason)
 
     # Run revision-level warning checks.
+    warning_checks = WARNING_CHECKS if run_warning_checks else []
     for revision, diff in revision_check_pairs:
         phid = revision["phid"]
-        for check in WARNING_CHECKS:
-            reason = check(revision=revision, diff=diff, stack_state=stack_state)
+        for check in warning_checks:
+            with marker(check.__name__, f"D{revision['id']}"):
+                reason = check(revision=revision, diff=diff, stack_state=stack_state)
 
             # Without a reason for warning, move to the next check.
             if not reason:
@@ -1244,6 +1271,7 @@ def run_landing_checks(stack_state: StackAssessmentState) -> StackAssessment:
     return assessment
 
 
+@marker("get_raw_diff_by_id", "{diff_id}")
 def get_raw_diff_by_id(phab: PhabricatorClient, diff_id: int) -> str:
     """Get a `differential.rawdiff` response for the given diff ID.
 
@@ -1261,6 +1289,7 @@ def get_raw_diff_by_id(phab: PhabricatorClient, diff_id: int) -> str:
     return raw_diff
 
 
+@marker("get_parsed_diffs")
 def get_parsed_diffs(
     phab: PhabricatorClient, stack_data: RevisionData
 ) -> dict[int, dict]:
@@ -1278,11 +1307,14 @@ def get_parsed_diffs(
 
         raw_diffs[diff_id] = get_raw_diff_by_id(phab, diff_id)
 
-    return {
-        diff_id: rs_parsepatch.get_diffs(diff) for diff_id, diff in raw_diffs.items()
-    }
+    with marker("rs_parsepatch.get_diffs"):
+        return {
+            diff_id: rs_parsepatch.get_diffs(diff)
+            for diff_id, diff in raw_diffs.items()
+        }
 
 
+@marker("fetch_bugs_for_stack")
 def fetch_bugs_for_stack(
     stack_data: RevisionData, supported_repos: dict[str, Repo]
 ) -> dict[int, dict] | None:
@@ -1322,6 +1354,7 @@ def fetch_bugs_for_stack(
         return None
 
 
+@marker("build_stack_assessment_state")
 def build_stack_assessment_state(
     phab: PhabricatorClient,
     supported_repos: dict[str, Repo],
