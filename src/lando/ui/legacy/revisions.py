@@ -673,6 +673,18 @@ class RevisionView(LandoView):
         else:
             existing_flags = {}
 
+        prefetch = {}
+        prefetch[order[0]] = True
+        prefetch[order[-1]] = True
+
+        current_rev_idx = order.index(revision_phid)
+        if current_rev_idx + 1 < len(order):
+            prefetch[order[current_rev_idx + 1]] = True
+        if current_rev_idx - 1 >= 0:
+            prefetch[order[current_rev_idx - 1]] = True
+
+        prefetch[revision_phid] = False
+
         context = {
             "revision_id": "D{}".format(revision_id),
             "series": series,
@@ -680,6 +692,7 @@ class RevisionView(LandoView):
             "dryrun": dryrun,
             "stack": stack,
             "rows": list(zip(reversed(order), reversed(drawing_rows), strict=False)),
+            "prefetch": prefetch,
             "drawing_width": drawing_width,
             "landing_jobs": landing_jobs,
             "revisions": revisions,
