@@ -5,12 +5,15 @@ from collections.abc import (
 )
 
 import networkx as nx
+from django.core.cache import cache
 
 from lando.main.models import Repo
+from lando.utils.cache import get_or_fetch_many
 from lando.utils.phabricator import (
     PhabricatorClient,
     result_list_to_phid_dict,
 )
+from lando.utils.profiling import marker
 
 logger = logging.getLogger(__name__)
 
@@ -53,18 +56,21 @@ REVISION_ATTACHMENTS = {"reviewers": True, "reviewers-extra": True, "projects": 
 
 RevisionData = namedtuple("RevisionData", ("revisions", "diffs", "repositories"))
 
+REPOSITORY_CACHE_TIMEOUT = 5 * 60
 
+
+@marker("request_extended_revision_data")
 def request_extended_revision_data(
     phab: PhabricatorClient,
     revision_phids: list[str],
-    fetched_revision: dict | None = None,
+    revisions: dict[str, dict] | None = None,
 ) -> RevisionData:
     """Return a RevisionData containing extended data for revisions.
 
     Args:
         phab: A PhabricatorClient instance.
         revision_phids: List of String PHIDs for revisions.
-        fetched_revision: Optional already fetched revision.
+        revisions: Optional already fetched PHID-keyed revisions.
 
     Returns:
         A RevisionData containing extended data for a set of revisions.
@@ -72,31 +78,89 @@ def request_extended_revision_data(
     if not revision_phids:
         return RevisionData({}, {}, {})
 
-    if len(revision_phids) == 1 and fetched_revision:
-        revs = {fetched_revision["phid"]: fetched_revision}
-    else:
-        revs = get_revisions_by_phid(phab, revision_phids)
-    diffs = get_diffs_by_revision_phid(phab, list(revs.keys()))
+    revs = revisions or get_revisions_by_phid(phab, revision_phids)
+    diffs = get_diffs_by_revision_phid(phab, revs)
 
     repo_phids = [phab.expect(r, "fields", "repositoryPHID") for r in revs.values()] + [
         phab.expect(d, "fields", "repositoryPHID") for d in diffs.values()
     ]
-    repo_phids = {phid for phid in repo_phids if phid is not None}
-    if repo_phids:
-        repos = phab.call_conduit(
+
+    def fetch(phids: list[str]) -> dict[str, dict]:
+        repos = phab.call_conduit_collated(
             "diffusion.repository.search",
             attachments={"projects": True},
-            constraints={"phids": list(repo_phids)},
-            limit=len(repo_phids),
+            constraints={"phids": phids},
         )
-        phab.expect(repos, "data", len(repo_phids) - 1)
-        repos = result_list_to_phid_dict(phab.expect(repos, "data"))
-    else:
-        repos = {}
+        phab.expect(repos, "data", len(phids) - 1)
+        return result_list_to_phid_dict(phab.expect(repos, "data"))
+
+    repos = get_or_fetch_many(
+        {
+            phid: f"repository_{phab.viewer_key}_{phid}"
+            for phid in sorted({phid for phid in repo_phids if phid is not None})
+        },
+        fetch,
+        timeout=REPOSITORY_CACHE_TIMEOUT,
+    )
 
     return RevisionData(revs, diffs, repos)
 
 
+STACK_CACHE_TIMEOUT = 24 * 60 * 60
+
+
+def stack_cache_key(revision_id: int) -> str:
+    return f"stack_phids_{revision_id}"
+
+
+@marker("fetch_stack", "D{revision_id}")
+def fetch_stack(
+    phab: PhabricatorClient, revision_id: int
+) -> tuple[RevisionData, set[tuple[str, str]]]:
+    """Fetch the stack of a revision, with the data needed to assess it.
+
+    Returns the `RevisionData` and the edges of the stack. The revisions the stack
+    had on the previous call are fetched directly, and used if the stack still has
+    exactly those revisions. Otherwise the revision is looked up first to find
+    them. Raises `ValueError` if a revision cannot be found.
+    """
+    if phids := cache.get(stack_cache_key(revision_id)):
+        try:
+            revisions = get_revisions_by_phid(phab, phids)
+        except ValueError:
+            revisions = {}
+        revision = next((r for r in revisions.values() if r["id"] == revision_id), None)
+        if revision is not None:
+            nodes, edges = build_stack_graph(revision)
+            if nodes == set(phids):
+                stack_data = request_extended_revision_data(
+                    phab, phids, revisions=revisions
+                )
+                return stack_data, edges
+
+    revision = phab.call_conduit(
+        "differential.revision.search",
+        constraints={"ids": [revision_id]},
+        attachments=REVISION_ATTACHMENTS,
+    )
+    revision = phab.single(revision, "data", none_when_empty=True)
+    if revision is None:
+        raise ValueError(f"D{revision_id} was not found.")
+
+    nodes, edges = build_stack_graph(revision)
+    stack_data = request_extended_revision_data(
+        phab, list(nodes), revisions=single_revision(nodes, revision)
+    )
+    cache.set(stack_cache_key(revision_id), sorted(nodes), STACK_CACHE_TIMEOUT)
+    return stack_data, edges
+
+
+def single_revision(nodes: set[str], revision: dict) -> dict[str, dict] | None:
+    """Return the PHID-keyed revision when it is the only one in its stack."""
+    return {revision["phid"]: revision} if len(nodes) == 1 else None
+
+
+@marker("get_revisions_by_phid")
 def get_revisions_by_phid(
     phab: PhabricatorClient, revision_phids: list[str]
 ) -> dict[str, dict]:
@@ -141,21 +205,65 @@ def get_revisions_by_id(
     return result_list_to_phid_dict(phab.expect(revs, "data"))
 
 
-def get_diffs_by_revision_phid(
-    phab: PhabricatorClient, revision_phids: list[str]
-) -> dict[str, dict]:
-    """Fetch diffs from Phabricator for the given revision PHIDs.
+DIFFS_CACHE_TIMEOUT = 60 * 60
 
-    Returns a PHID-keyed dict of diff data with the `commits` attachment.
+
+def revision_cache_key(prefix: str, revision: dict) -> str:
+    """Return a cache key for data of the revision which changes when it is modified."""
+    fields = PhabricatorClient.expect(revision, "fields")
+    return (
+        f"{prefix}_{revision['phid']}_"
+        f"{PhabricatorClient.expect(fields, 'dateModified')}_"
+        f"{PhabricatorClient.expect(fields, 'diffPHID')}"
+    )
+
+
+def has_active_diff_commits(revision: dict, diffs: list[dict]) -> bool:
+    active_diff_phid = PhabricatorClient.expect(revision, "fields", "diffPHID")
+    return any(
+        diff["phid"] == active_diff_phid
+        and PhabricatorClient.expect(diff, "attachments", "commits", "commits")
+        for diff in diffs
+    )
+
+
+@marker("get_diffs_by_revision_phid")
+def get_diffs_by_revision_phid(
+    phab: PhabricatorClient, revisions: dict[str, dict]
+) -> dict[str, dict]:
+    """Fetch every diff of the given PHID-keyed revisions from Phabricator.
+
+    Returns a PHID-keyed dict of diff data with the `commits` attachment. The diffs
+    of a revision are cached until it is modified or its active diff changes, once
+    the active diff has its commits, which moz-phab sets after attaching the diff.
     Raises `ValueError` if fewer diffs than revisions are returned.
     """
-    diffs = phab.call_conduit_collated(
-        "differential.diff.search",
-        constraints={"revisionPHIDs": revision_phids},
-        attachments={"commits": True},
+
+    def fetch(phids: list[str]) -> dict[str, list[dict]]:
+        diffs = phab.call_conduit_collated(
+            "differential.diff.search",
+            constraints={"revisionPHIDs": phids},
+            attachments={"commits": True},
+        )
+        phab.expect(diffs, "data", len(phids) - 1)
+        diffs_by_revision = {phid: [] for phid in phids}
+        for diff in phab.expect(diffs, "data"):
+            revision_phid = PhabricatorClient.expect(diff, "fields", "revisionPHID")
+            diffs_by_revision[revision_phid].append(diff)
+        return diffs_by_revision
+
+    diffs_by_revision = get_or_fetch_many(
+        {
+            phid: revision_cache_key("revision_diffs", revision)
+            for phid, revision in revisions.items()
+        },
+        fetch,
+        timeout=DIFFS_CACHE_TIMEOUT,
+        cacheable=lambda phid, diffs: has_active_diff_commits(revisions[phid], diffs),
     )
-    phab.expect(diffs, "data", len(revision_phids) - 1)
-    return result_list_to_phid_dict(phab.expect(diffs, "data"))
+    return result_list_to_phid_dict(
+        [diff for diffs in diffs_by_revision.values() for diff in diffs]
+    )
 
 
 def get_diffs_by_phid(

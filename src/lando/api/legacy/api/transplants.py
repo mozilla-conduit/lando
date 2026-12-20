@@ -33,10 +33,12 @@ from lando.api.legacy.stacks import (
     RevisionStack,
     build_stack_graph,
     request_extended_revision_data,
+    single_revision,
 )
 from lando.api.legacy.transplants import (
     LandingAssessmentState,
     StackAssessment,
+    StackAssessmentState,
     build_stack_assessment_state,
     run_landing_checks,
 )
@@ -51,7 +53,9 @@ from lando.main.models import (
     add_revisions_to_job,
 )
 from lando.main.support import LegacyAPIException, diff_has_disallowed_author
+from lando.utils.cache import uncached_reads
 from lando.utils.phabricator import PhabricatorClient
+from lando.utils.profiling import marker
 from lando.utils.tasks import admin_remove_phab_project
 
 logger = logging.getLogger(__name__)
@@ -128,6 +132,7 @@ def has_tick_tock_revision(
     )
 
 
+@marker("transplants.dryrun")
 def dryrun(phab: PhabricatorClient, user: User, data: dict) -> dict[str, Any]:
     """Perform a dryrun of a landing to check for warnings and blockers."""
     landing_path = _parse_transplant_request(data)["landing_path"]
@@ -148,12 +153,9 @@ def dryrun(phab: PhabricatorClient, user: User, data: dict) -> dict[str, Any]:
     revision = _get_middle_revision_from_landing_path(phab, landing_path)
     nodes, edges = build_stack_graph(revision)
     stack_data = request_extended_revision_data(
-        phab, list(nodes), fetched_revision=revision
+        phab, list(nodes), revisions=single_revision(nodes, revision)
     )
     stack = RevisionStack(set(stack_data.revisions.keys()), edges)
-    landing_assessment = LandingAssessmentState.from_landing_path(
-        landing_path, stack_data, user
-    )
     stack_state = build_stack_assessment_state(
         phab,
         supported_repos,
@@ -161,20 +163,32 @@ def dryrun(phab: PhabricatorClient, user: User, data: dict) -> dict[str, Any]:
         stack,
         relman_group_phid,
         data_policy_review_phid,
-        landing_assessment=landing_assessment,
     )
-    assessment = run_landing_checks(stack_state)
+    return dryrun_from_state(stack_state, user, data)
+
+
+@marker("transplants.dryrun_from_state")
+def dryrun_from_state(
+    stack_state: StackAssessmentState, user: User, data: dict
+) -> dict[str, Any]:
+    """Perform a dryrun of a landing using an already assessed stack."""
+    landing_path = _parse_transplant_request(data)["landing_path"]
+    landing_assessment = LandingAssessmentState.from_landing_path(
+        landing_path, stack_state.stack_data, user
+    )
+    assessment = run_landing_checks(stack_state.for_landing(landing_assessment))
 
     # NOTE: we should switch to returning the `StackAssessment` directly.
     result = assessment.to_dict()
     result["tick_tock"] = has_tick_tock_revision(
-        phab,
+        stack_state.phab,
         [revision for revision, _diff in landing_assessment.to_land],
         stack_state.secure_project_phid,
     )
     return result
 
 
+@uncached_reads()
 def post(phab: PhabricatorClient, user: User, data: dict) -> tuple[dict[str, int], int]:
     """Submit a landing request."""
     parsed_transplant_request = _parse_transplant_request(data)
@@ -210,7 +224,7 @@ def post(phab: PhabricatorClient, user: User, data: dict) -> tuple[dict[str, int
     revision = _get_middle_revision_from_landing_path(phab, landing_path)
     nodes, edges = build_stack_graph(revision)
     stack_data = request_extended_revision_data(
-        phab, list(nodes), fetched_revision=revision
+        phab, list(nodes), revisions=single_revision(nodes, revision)
     )
     stack = RevisionStack(set(stack_data.revisions.keys()), edges)
 

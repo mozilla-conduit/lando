@@ -29,6 +29,7 @@ BASE_DIR = Path(__file__).resolve().parent
 CACHES = {
     "default": {
         "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+        "OPTIONS": {"MAX_ENTRIES": 10000},
     },
     "db": {
         "BACKEND": "django.core.cache.backends.locmem.LocMemCache",

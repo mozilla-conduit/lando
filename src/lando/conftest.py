@@ -15,6 +15,7 @@ import requests
 from django.conf import settings
 from django.contrib.auth.models import Group, Permission, User
 from django.contrib.contenttypes.models import ContentType
+from django.core.cache import cache
 from django.test import Client
 from requests.models import HTTPError
 
@@ -526,6 +527,17 @@ def hackbot_id_token(monkeypatch: pytest.MonkeyPatch) -> mock.Mock:
     fetch_id_token = mock.Mock(return_value=HACKBOT_ID_TOKEN)
     monkeypatch.setattr("google.oauth2.id_token.fetch_id_token", fetch_id_token)
     return fetch_id_token
+
+
+@pytest.fixture
+def locmem_cache(settings):
+    """Use an empty in process cache as the default cache."""
+    settings.CACHES = {
+        "default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}
+    }
+    cache.clear()
+    yield cache
+    cache.clear()
 
 
 @pytest.fixture
