@@ -4,6 +4,7 @@ import pytest
 from django.http import Http404
 
 from lando.api.legacy.api import stacks
+from lando.api.legacy.projects import project_search
 from lando.api.legacy.stacks import (
     RevisionStack,
     build_stack_graph,
@@ -16,7 +17,7 @@ from lando.api.legacy.transplants import (
     run_landing_checks,
 )
 from lando.main.models import Repo
-from lando.utils.phabricator import PhabricatorRevisionStatus
+from lando.utils.phabricator import PhabricatorClient, PhabricatorRevisionStatus
 
 
 def test_build_stack_graph_single_node(phabdouble):
@@ -844,6 +845,89 @@ def test_get_landable_repos_for_revision_data(phabdouble, mocked_repo_config):
 
 
 @pytest.mark.django_db
+def test_integrated_stack_endpoint_prefetches_project_phids(
+    user,
+    phabdouble,
+    mocked_repo_config,
+    release_management_project,
+    needs_data_classification_project,
+    sec_approval_project,
+    secure_project,
+    locmem_cache,
+):
+    r1 = phabdouble.revision(repo=phabdouble.repo())
+    phab = phabdouble.get_phabricator_client()
+
+    with mock.patch.object(phab, "call_conduit", wraps=phab.call_conduit) as call:
+        stacks.get(phab, r1["id"])
+
+    slug_lookups = [
+        conduit_call.kwargs["constraints"]["slugs"]
+        for conduit_call in call.call_args_list
+        if conduit_call.args[0] == "project.search"
+        and "slugs" in conduit_call.kwargs["constraints"]
+        and "attachments" not in conduit_call.kwargs
+    ]
+    existing = {"needs-data-classification", "sec-approval", "secure-revision"}
+    assert existing <= set(slug_lookups[0]), "The first lookup should cover the stack."
+    assert not existing & {slug for slugs in slug_lookups[1:] for slug in slugs}, (
+        "Projects found by the first lookup should not be looked up again."
+    )
+
+
+@pytest.mark.parametrize(
+    "repo_name,fetches_release_managers",
+    [("mozilla-central", False), ("mozilla-uplift", True)],
+)
+@pytest.mark.django_db
+def test_integrated_stack_endpoint_fetches_release_managers_for_uplift(
+    user,
+    phabdouble,
+    mocked_repo_config,
+    release_management_project,
+    needs_data_classification_project,
+    sec_approval_project,
+    secure_project,
+    repo_name,
+    fetches_release_managers,
+):
+    r1 = phabdouble.revision(repo=phabdouble.repo(name=repo_name))
+    phab = phabdouble.get_phabricator_client()
+
+    with mock.patch.object(phab, "call_conduit", wraps=phab.call_conduit) as call:
+        stacks.get(phab, r1["id"])
+
+    member_lookups = [
+        conduit_call
+        for conduit_call in call.call_args_list
+        if conduit_call.kwargs.get("attachments", {}).get("members")
+    ]
+    assert bool(member_lookups) is fetches_release_managers, (
+        "The release managers are only needed for repositories that take uplifts."
+    )
+
+
+@pytest.mark.django_db
+def test_integrated_stack_endpoint_skips_warning_checks(
+    user,
+    phabdouble,
+    mocked_repo_config,
+    release_management_project,
+    needs_data_classification_project,
+    sec_approval_project,
+    secure_project,
+):
+    r1 = phabdouble.revision(repo=phabdouble.repo())
+    phab = phabdouble.get_phabricator_client()
+    check = mock.Mock(return_value=None, __name__="warning_check")
+
+    with mock.patch("lando.api.legacy.transplants.WARNING_CHECKS", [check]):
+        stacks.get(phab, r1["id"])
+
+    check.assert_not_called()
+
+
+@pytest.mark.django_db
 def test_integrated_stack_endpoint_simple(
     user,
     phabdouble,
@@ -1092,3 +1176,22 @@ def test_revisionstack_iter_stack_no_valid_path_raises():
         ValueError, match="Could not walk from a root node to nonexistent"
     ):
         list(stack.iter_stack_from_root("nonexistent"))
+
+
+def test_project_search_cached_per_viewer(phabdouble, locmem_cache):
+    project = phabdouble.project("reviewer-group")
+    phab = phabdouble.get_phabricator_client()
+    other_viewer = phabdouble.get_phabricator_client()
+    other_viewer.api_token = "api-other-viewer"
+
+    with mock.patch.object(
+        PhabricatorClient, "call_conduit", wraps=PhabricatorClient.call_conduit
+    ) as call:
+        first = project_search(phab, [project["phid"]])
+        second = project_search(phab, [project["phid"]])
+        project_search(other_viewer, [project["phid"]])
+
+    assert second == first
+    assert [c.args[0] for c in call.call_args_list].count("project.search") == 2, (
+        "Projects should be cached for each viewer separately."
+    )
