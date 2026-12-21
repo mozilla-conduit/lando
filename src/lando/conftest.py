@@ -71,7 +71,8 @@ UPLIFT_ASSESSMENT_ANSWERS = {
     "qe_testing_reproduction_steps": "",
     "risk_associated_with_patch": "low",
     "risk_level_explanation": "Low risk because it's well-tested.",
-    "string_changes": "No changes.",
+    "has_string_changes": "False",
+    "string_changes": "",
     "is_android_affected": "no",
 }
 
@@ -84,7 +85,8 @@ UPDATED_UPLIFT_ASSESSMENT_ANSWERS = {
     "qe_testing_reproduction_steps": "Steps go here.",
     "risk_associated_with_patch": "medium",
     "risk_level_explanation": "Medium risk due to timing.",
-    "string_changes": "Yes, minor updates.",
+    "has_string_changes": "True",
+    "string_changes": "Minor updates.",
     "is_android_affected": "yes",
 }
 

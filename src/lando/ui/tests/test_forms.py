@@ -3,6 +3,7 @@ from django.contrib.auth.models import User
 
 from lando.ui.legacy.forms import (
     TransplantRequestForm,
+    UpliftAssessmentForm,
     UpliftAssessmentLinkForm,
     UserSettingsForm,
 )
@@ -64,7 +65,8 @@ def test_uplift_assessment_link_form_revision_ids(
         "qe_testing_reproduction_steps": "",
         "risk_associated_with_patch": "low",
         "risk_level_explanation": "Test explanation",
-        "string_changes": "None",
+        "has_string_changes": "False",
+        "string_changes": "",
         "is_android_affected": "no",
     }
 
@@ -140,3 +142,59 @@ def test__TransplantRequestForm(data, mailbox, errors):
             assert "author_email" not in form.cleaned_data
     else:
         assert form.errors == errors
+
+
+def _assessment_form_data(**overrides) -> dict[str, str]:
+    """Return valid uplift assessment form data, with `overrides` applied."""
+    return {
+        "user_impact": "Test impact",
+        "covered_by_testing": "yes",
+        "fix_verified_in_nightly": "yes",
+        "needs_manual_qe_testing": "no",
+        "qe_testing_reproduction_steps": "",
+        "risk_associated_with_patch": "low",
+        "risk_level_explanation": "Test explanation",
+        "has_string_changes": "False",
+        "string_changes": "",
+        "is_android_affected": "no",
+    } | overrides
+
+
+@pytest.mark.parametrize(
+    "answer,details,expected",
+    (
+        ("True", "", True),
+        ("True", "New strings in the panel.", True),
+        ("False", "", False),
+    ),
+)
+def test_UpliftAssessmentForm_string_changes_answer(answer, details, expected):
+    form = UpliftAssessmentForm(
+        _assessment_form_data(has_string_changes=answer, string_changes=details)
+    )
+
+    assert form.is_valid(), f"The form should be valid, got {form.errors}."
+    assert form.cleaned_data["has_string_changes"] is expected, (
+        "The Yes/No answer should be a boolean."
+    )
+    assert form.cleaned_data["string_changes"] == details, (
+        "The details should be optional and kept as entered."
+    )
+
+
+@pytest.mark.parametrize("answer", ("", "maybe", "None"))
+def test_UpliftAssessmentForm_requires_string_changes_answer(answer):
+    form = UpliftAssessmentForm(_assessment_form_data(has_string_changes=answer))
+
+    assert not form.is_valid(), "A new assessment needs a Yes or No answer."
+    assert "has_string_changes" in form.errors
+
+
+def test_UpliftAssessmentForm_missing_string_changes_answer():
+    data = _assessment_form_data()
+    del data["has_string_changes"]
+
+    form = UpliftAssessmentForm(data)
+
+    assert not form.is_valid(), "A new assessment needs a Yes or No answer."
+    assert "has_string_changes" in form.errors

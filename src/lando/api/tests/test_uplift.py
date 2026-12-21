@@ -458,6 +458,7 @@ def test_to_conduit_json_transforms_fields(user):
         qe_testing_reproduction_steps="Steps",
         risk_associated_with_patch=LowMediumHighChoices.HIGH,
         risk_level_explanation="Explanation",
+        has_string_changes=True,
         string_changes="Changes",
         is_android_affected=YesNoUnknownChoices.UNKNOWN,
     )
@@ -487,8 +488,46 @@ def test_to_conduit_json_transforms_fields(user):
 
     assert (
         conduit_str
-        == '{"User impact if declined/Reason for urgency": "Impact", "Code covered by automated testing?": "yes", "Fix verified in Nightly?": "no", "Needs manual QE testing?": "yes", "Steps to reproduce for manual QE testing": "Steps", "Risk associated with taking this patch": "high", "Explanation of risk level": "Explanation", "String changes made/needed?": "Changes", "Is Android affected?": "unknown"}'
+        == '{"User impact if declined/Reason for urgency": "Impact", "Code covered by automated testing?": "yes", "Fix verified in Nightly?": "no", "Needs manual QE testing?": "yes", "Steps to reproduce for manual QE testing": "Steps", "Risk associated with taking this patch": "high", "Explanation of risk level": "Explanation", "String changes made/needed?": "Yes", "String changes details": "Changes", "Is Android affected?": "unknown"}'
     ), "`to_conduit_json_str` should return dict as a string."
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "has_string_changes,string_changes,expected_answer,expected_details",
+    (
+        (True, "Two new strings.", "Yes", "Two new strings."),
+        (True, "", "Yes", ""),
+        (False, "", "No", ""),
+        # An assessment from before the question had a Yes/No answer.
+        (None, "Some free text.", "Some free text.", "Some free text."),
+        (None, "", "", ""),
+    ),
+)
+def test_string_changes_answer_in_conduit_json_and_display(
+    user, has_string_changes, string_changes, expected_answer, expected_details
+):
+    assessment = UpliftAssessment.objects.create(
+        user=user,
+        user_impact="Impact",
+        risk_level_explanation="Explanation",
+        has_string_changes=has_string_changes,
+        string_changes=string_changes,
+    )
+
+    conduit_dict = assessment.to_conduit_json()
+    assert conduit_dict["String changes made/needed?"] == expected_answer, (
+        "The question should be answered Yes or No, or by the free text of an old row."
+    )
+    assert conduit_dict["String changes details"] == expected_details, (
+        "The details should be exported in their own field."
+    )
+
+    displayed = {answer.label: answer.value for answer in assessment.display_answers()}
+    assert displayed["String changes made/needed?"] == expected_answer, (
+        "The page should show the same answer as the export."
+    )
+    assert displayed["String changes details"] == expected_details
 
 
 # Bug number set on the Phabricator revisions used by the uplift view tests.
@@ -889,7 +928,8 @@ def test_patch_assessment_form_invalid(
         "qe_testing_reproduction_steps": "",
         "risk_associated_with_patch": "low",
         "risk_level_explanation": "Low risk because it's well-tested.",
-        "string_changes": "No changes.",
+        "has_string_changes": "False",
+        "string_changes": "",
         "is_android_affected": "no",
     }
 
