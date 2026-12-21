@@ -6,7 +6,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('main', '0074_landingbatch_landingjob_batch'),
+        ('main', '0075_alter_landingjob_batch'),
     ]
 
     operations = [
