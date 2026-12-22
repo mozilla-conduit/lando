@@ -510,6 +510,8 @@ def test_to_conduit_json_transforms_fields(user):
         (False, "", "No", ""),
         # An assessment from before the question had a Yes/No answer.
         (None, "Some free text.", "Some free text.", "Some free text."),
+        (None, "None", "None", "None"),
+        (None, "No changes.", "No changes.", "No changes."),
         (None, "", "", ""),
     ),
 )

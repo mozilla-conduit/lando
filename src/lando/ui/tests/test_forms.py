@@ -1,6 +1,7 @@
 import pytest
 from django.contrib.auth.models import User
 
+from lando.main.models.uplift import UpliftAssessment
 from lando.ui.legacy.forms import (
     TransplantRequestForm,
     UpliftAssessmentForm,
@@ -173,3 +174,41 @@ def test_UpliftAssessmentForm_missing_string_changes_answer(assessment_form_data
 
     assert not form.is_valid(), "A new assessment needs a Yes or No answer."
     assert "has_string_changes" in form.errors
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("old_answer", ("None", "No changes.", "Some strings.", ""))
+def test_UpliftAssessmentForm_old_assessment(user, old_answer, assessment_form_data):
+    """An assessment from before the Yes/No answer is not read as "No"."""
+    assessment = UpliftAssessment.objects.create(
+        user=user,
+        user_impact="Impact",
+        risk_level_explanation="Explanation",
+        string_changes=old_answer,
+    )
+
+    # Editing it starts without an answer, so none is picked by default.
+    form = UpliftAssessmentForm(instance=assessment)
+    assert form["has_string_changes"].value() is None, (
+        "An old assessment should have no Yes/No answer."
+    )
+    assert not any(radio.data["selected"] for radio in form["has_string_changes"]), (
+        "No radio should be checked for an old assessment."
+    )
+
+    # Resubmitting the old data, without the new answer, is refused.
+    old_data = assessment_form_data(string_changes=old_answer)
+    del old_data["has_string_changes"]
+    resubmitted = UpliftAssessmentForm(old_data, instance=assessment)
+    assert not resubmitted.is_valid(), "A Yes/No answer should be required."
+    assert "has_string_changes" in resubmitted.errors
+
+    # Answering it keeps the text as the details.
+    answered = UpliftAssessmentForm(
+        assessment_form_data(has_string_changes="True", string_changes=old_answer),
+        instance=assessment,
+    )
+    assert answered.is_valid(), f"Got {answered.errors}."
+    saved = answered.save()
+    assert saved.has_string_changes is True
+    assert saved.string_changes == old_answer, "The details should be kept."
