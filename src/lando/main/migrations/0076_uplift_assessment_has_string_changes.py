@@ -2,6 +2,40 @@
 
 from django.db import migrations, models
 
+# The free-text answers, once lowercased and stripped of a trailing dot, that
+# say clearly whether strings changed. Any other answer is left unanswered.
+NO_STRING_CHANGES = {"no", "none"}
+YES_STRING_CHANGES = {"yes", "some", "some strings", "few", "a few"}
+
+
+def string_changes_answer(text):
+    """Return the Yes/No answer a free-text answer stands for, or `None`."""
+    normalized = text.strip().removesuffix(".").strip().lower()
+
+    if normalized in NO_STRING_CHANGES:
+        return False
+
+    if normalized in YES_STRING_CHANGES:
+        return True
+
+    return None
+
+
+def fill_has_string_changes(apps, schema_editor):
+    """Answer the question for the assessments whose free text is unambiguous."""
+    UpliftAssessment = apps.get_model("main", "UpliftAssessment")
+
+    assessments = []
+    for assessment in UpliftAssessment.objects.filter(has_string_changes__isnull=True):
+        answer = string_changes_answer(assessment.string_changes)
+        if answer is not None:
+            assessment.has_string_changes = answer
+            assessments.append(assessment)
+
+    UpliftAssessment.objects.bulk_update(
+        assessments, ["has_string_changes"], batch_size=500
+    )
+
 
 class Migration(migrations.Migration):
 
@@ -20,4 +54,5 @@ class Migration(migrations.Migration):
             name='string_changes',
             field=models.TextField(blank=True),
         ),
+        migrations.RunPython(fill_has_string_changes, migrations.RunPython.noop),
     ]
