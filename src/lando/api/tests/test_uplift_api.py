@@ -3,10 +3,6 @@ from unittest import mock
 
 import pytest
 
-from lando.conftest import (
-    UPDATED_UPLIFT_ASSESSMENT_ANSWERS,
-    UPLIFT_ASSESSMENT_ANSWERS,
-)
 from lando.main.models.uplift import UpliftAssessment, UpliftRevision
 
 ENDPOINT_URL = "/api/uplift/assessments/link"
@@ -81,9 +77,11 @@ def test_link_revision_assessment_not_found(client, phab_header):
 
 @mock.patch("lando.api.uplift_api.set_uplift_request_form_on_revision.apply_async")
 @pytest.mark.django_db
-def test_link_revision_creates_new_link(mock_apply_async, client, phab_header, user):
+def test_link_revision_creates_new_link(
+    mock_apply_async, client, phab_header, user, uplift_assessment_answers
+):
     """Linking a new revision to an assessment should create an `UpliftRevision`."""
-    assessment = UpliftAssessment.objects.create(user=user, **UPLIFT_ASSESSMENT_ANSWERS)
+    assessment = UpliftAssessment.objects.create(user=user, **uplift_assessment_answers)
 
     response = client.post(
         ENDPOINT_URL,
@@ -127,14 +125,19 @@ def test_link_revision_creates_new_link(mock_apply_async, client, phab_header, u
 @mock.patch("lando.api.uplift_api.set_uplift_request_form_on_revision.apply_async")
 @pytest.mark.django_db
 def test_link_revision_replaces_existing_link(
-    mock_apply_async, client, phab_header, user
+    mock_apply_async,
+    client,
+    phab_header,
+    user,
+    updated_uplift_assessment_answers,
+    uplift_assessment_answers,
 ):
     """Linking a revision that already has an assessment should replace it."""
     old_assessment = UpliftAssessment.objects.create(
-        user=user, **UPLIFT_ASSESSMENT_ANSWERS
+        user=user, **uplift_assessment_answers
     )
     new_assessment = UpliftAssessment.objects.create(
-        user=user, **UPDATED_UPLIFT_ASSESSMENT_ANSWERS
+        user=user, **updated_uplift_assessment_answers
     )
 
     UpliftRevision.objects.create(revision_id=6789, assessment=old_assessment)

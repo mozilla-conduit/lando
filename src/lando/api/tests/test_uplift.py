@@ -31,10 +31,6 @@ from lando.api.tests.test_landings import (
     PATCH_CHANGE_MISSING_CONTENT,
     setup_three_way_repo,
 )
-from lando.conftest import (
-    UPDATED_UPLIFT_ASSESSMENT_ANSWERS,
-    UPLIFT_ASSESSMENT_ANSWERS,
-)
 from lando.main.models import JobStatus, PermanentFailureException
 from lando.main.models.commit_map import CommitMap
 from lando.main.models.landing_job import LandingJob
@@ -108,7 +104,13 @@ def test_parse_milestone_version():
 
 @pytest.mark.django_db
 def test_uplift_creation_uses_existing_revisions_and_links_jobs(
-    authenticated_client, user, repo_mc, create_patch_revision, normal_patch, phabdouble
+    authenticated_client,
+    user,
+    repo_mc,
+    create_patch_revision,
+    normal_patch,
+    phabdouble,
+    uplift_assessment_answers,
 ):
     """Uplift creation endpoint happy-path test."""
     phabdouble.user(api_key=user.profile.phabricator_api_key)
@@ -137,7 +139,7 @@ def test_uplift_creation_uses_existing_revisions_and_links_jobs(
         "source_revisions": [revision.revision_id for revision in revisions_ordered],
         "repositories": [repo_a.name, repo_b.name],
     }
-    form_data |= UPLIFT_ASSESSMENT_ANSWERS
+    form_data |= uplift_assessment_answers
 
     # POST form to Lando. Use the second revision as the referrer since it is the tip.
     referrer = f"/D{second_id}"
@@ -222,7 +224,7 @@ def test_uplift_creation_uses_existing_revisions_and_links_jobs(
 
 @pytest.mark.django_db
 def test_uplift_creation_seeds_revisions_from_phabricator(
-    authenticated_client, repo_mc, user, phabdouble
+    authenticated_client, repo_mc, user, phabdouble, uplift_assessment_answers
 ):
     """Test uplift creation endpoint behaviour without previous landing."""
     phabdouble.user(api_key=user.profile.phabricator_api_key)
@@ -247,7 +249,7 @@ def test_uplift_creation_seeds_revisions_from_phabricator(
         "source_revisions": [rev_id_a, rev_id_b],
         "repositories": [repo_a.name, repo_b.name],
     }
-    form_data |= UPLIFT_ASSESSMENT_ANSWERS
+    form_data |= uplift_assessment_answers
 
     response = authenticated_client.post(url, data=form_data, HTTP_REFERER="/D456")
 
@@ -280,7 +282,7 @@ def test_uplift_creation_seeds_revisions_from_phabricator(
 
 @pytest.mark.django_db
 def test_uplift_creation_fails_when_seeding_fails(
-    authenticated_client, repo_mc, user, phabdouble
+    authenticated_client, repo_mc, user, phabdouble, uplift_assessment_answers
 ):
     """Test that seeding failures redirect with error flash messages."""
     phabdouble.user(api_key=user.profile.phabricator_api_key)
@@ -292,7 +294,7 @@ def test_uplift_creation_fails_when_seeding_fails(
         "source_revisions": [999999],
         "repositories": ["firefox-beta"],
     }
-    form_data |= UPLIFT_ASSESSMENT_ANSWERS
+    form_data |= uplift_assessment_answers
 
     response = authenticated_client.post(url, data=form_data, HTTP_REFERER="/D999999")
 
@@ -311,7 +313,13 @@ def test_uplift_creation_fails_when_seeding_fails(
 
 @pytest.mark.django_db
 def test_uplift_creation_records_widget_target_selection(
-    authenticated_client, user, repo_mc, create_patch_revision, normal_patch, phabdouble
+    authenticated_client,
+    user,
+    repo_mc,
+    create_patch_revision,
+    normal_patch,
+    phabdouble,
+    uplift_assessment_answers,
 ):
     """The widget-supplied `target_selection_method` is recorded on the submission."""
     phabdouble.user(api_key=user.profile.phabricator_api_key)
@@ -326,7 +334,7 @@ def test_uplift_creation_records_widget_target_selection(
         "repositories": [repo.name],
         "target_selection_method": "widget_version",
     }
-    form_data |= UPLIFT_ASSESSMENT_ANSWERS
+    form_data |= uplift_assessment_answers
 
     response = authenticated_client.post(
         url, data=form_data, HTTP_REFERER=f"/D{revision_id}"
@@ -359,6 +367,7 @@ def test_uplift_creation_records_ai_conflict_resolution_opt_in(
     posted_opt_in: dict,
     hackbot_enabled: bool,
     expected_opt_in: bool,
+    uplift_assessment_answers,
 ):
     if hackbot_enabled:
         request.getfixturevalue("hackbot_uplift_enabled")
@@ -373,7 +382,7 @@ def test_uplift_creation_records_ai_conflict_resolution_opt_in(
         "source_revisions": [revision.revision_id],
         "repositories": [repo.name],
     }
-    form_data |= UPLIFT_ASSESSMENT_ANSWERS | posted_opt_in
+    form_data |= uplift_assessment_answers | posted_opt_in
 
     response = authenticated_client.post(
         reverse("uplift-page"), data=form_data, HTTP_REFERER=f"/D{revision_id}"
@@ -573,7 +582,12 @@ def test_get_latest_landing_commit_id_with_null_commit_id():
 @mock.patch("lando.ui.legacy.revisions.set_uplift_request_form_on_revision.apply_async")
 @pytest.mark.django_db
 def test_patch_assessment_creates_and_updates(
-    mock_apply_async, authenticated_client, user, phabdouble
+    mock_apply_async,
+    authenticated_client,
+    user,
+    phabdouble,
+    updated_uplift_assessment_answers,
+    uplift_assessment_answers,
 ):
     phabdouble.user(api_key=user.profile.phabricator_api_key)
 
@@ -581,12 +595,12 @@ def test_patch_assessment_creates_and_updates(
     url = reverse("uplift-assessment-page", args=[revision_id])
     referrer = f"/D{revision_id}"
 
-    form = UpliftAssessmentForm(data=UPLIFT_ASSESSMENT_ANSWERS)
+    form = UpliftAssessmentForm(data=uplift_assessment_answers)
     assert form.is_valid(), f"Form was invalid: {form.errors.as_json()}"
 
     # Submit the form for a revision.
     response = authenticated_client.post(
-        url, data=UPLIFT_ASSESSMENT_ANSWERS, HTTP_REFERER=referrer
+        url, data=uplift_assessment_answers, HTTP_REFERER=referrer
     )
     assert response.status_code == 302, (
         "Updating assessment form should redirect back to referrer."
@@ -597,7 +611,7 @@ def test_patch_assessment_creates_and_updates(
     assert responses.count() == 1, "Updating a form should result in a single form."
 
     response_obj = responses.first()
-    assert response_obj.user_impact == UPLIFT_ASSESSMENT_ANSWERS["user_impact"], (
+    assert response_obj.user_impact == uplift_assessment_answers["user_impact"], (
         "`user_impact` field should match the initial value."
     )
 
@@ -635,7 +649,7 @@ def test_patch_assessment_creates_and_updates(
         "uplift-assessment-edit-page", args=[revision_id, response_obj.id]
     )
     response = authenticated_client.post(
-        edit_url, data=UPDATED_UPLIFT_ASSESSMENT_ANSWERS, HTTP_REFERER=referrer
+        edit_url, data=updated_uplift_assessment_answers, HTTP_REFERER=referrer
     )
     assert response.status_code == 302, (
         "Updating assessment form should redirect back to referrer."
@@ -651,7 +665,7 @@ def test_patch_assessment_creates_and_updates(
     )
     assert (
         updated_response_obj.user_impact
-        == UPDATED_UPLIFT_ASSESSMENT_ANSWERS["user_impact"]
+        == updated_uplift_assessment_answers["user_impact"]
     ), "User impact should be updated to a new value."
 
     revision.refresh_from_db()
@@ -680,7 +694,7 @@ def test_patch_assessment_creates_and_updates(
 @mock.patch("lando.ui.legacy.revisions.set_uplift_request_form_on_revision.apply_async")
 @pytest.mark.django_db
 def test_patch_assessment_rejects_revision_without_bug(
-    mock_apply_async, authenticated_client, user, phabdouble
+    mock_apply_async, authenticated_client, user, phabdouble, uplift_assessment_answers
 ):
     """An assessment cannot be created for a revision that carries no bug number."""
     phabdouble.user(api_key=user.profile.phabricator_api_key)
@@ -689,7 +703,7 @@ def test_patch_assessment_rejects_revision_without_bug(
     url = reverse("uplift-assessment-page", args=[revision_id])
 
     response = authenticated_client.post(
-        url, data=UPLIFT_ASSESSMENT_ANSWERS, HTTP_REFERER=f"/D{revision_id}"
+        url, data=uplift_assessment_answers, HTTP_REFERER=f"/D{revision_id}"
     )
 
     assert response.status_code == 302, "Missing bug number should redirect."
@@ -711,7 +725,9 @@ def test_patch_assessment_rejects_revision_without_bug(
 
 
 @pytest.mark.django_db
-def test_assessment_with_no_bug_still_shows_on_its_revisions(user, repo_mc):
+def test_assessment_with_no_bug_still_shows_on_its_revisions(
+    user, repo_mc, uplift_assessment_answers
+):
     """Assessments predating `bug_id` stay visible through the revisions they reach."""
     linked_revision_id = 100
     requested_revision_id = 200
@@ -719,12 +735,12 @@ def test_assessment_with_no_bug_still_shows_on_its_revisions(user, repo_mc):
     repo = repo_mc(scm_type=SCMType.GIT, name="firefox-beta", approval_required=True)
 
     linked = UpliftAssessment.objects.create(
-        user=user, bug_id=None, **UPLIFT_ASSESSMENT_ANSWERS
+        user=user, bug_id=None, **uplift_assessment_answers
     )
     UpliftRevision.link_revision_to_assessment(linked_revision_id, linked)
 
     requested = UpliftAssessment.objects.create(
-        user=user, bug_id=None, **UPLIFT_ASSESSMENT_ANSWERS
+        user=user, bug_id=None, **uplift_assessment_answers
     )
     submission = UpliftSubmission.objects.create(
         requested_by=user,
@@ -740,7 +756,7 @@ def test_assessment_with_no_bug_still_shows_on_its_revisions(user, repo_mc):
     )
 
     unrelated = UpliftAssessment.objects.create(
-        user=user, bug_id=None, **UPLIFT_ASSESSMENT_ANSWERS
+        user=user, bug_id=None, **uplift_assessment_answers
     )
 
     for revision_id, expected in (
@@ -760,7 +776,12 @@ def test_assessment_with_no_bug_still_shows_on_its_revisions(user, repo_mc):
 @mock.patch("lando.ui.legacy.revisions.set_uplift_request_form_on_revision.apply_async")
 @pytest.mark.django_db
 def test_edit_assessment_updates_every_linked_revision(
-    mock_apply_async, authenticated_client, user, phabdouble
+    mock_apply_async,
+    authenticated_client,
+    user,
+    phabdouble,
+    updated_uplift_assessment_answers,
+    uplift_assessment_answers,
 ):
     """Editing an assessment refreshes the form on all revisions carrying it."""
     phabdouble.user(api_key=user.profile.phabricator_api_key)
@@ -770,14 +791,14 @@ def test_edit_assessment_updates_every_linked_revision(
 
     # An assessment authored elsewhere in the bug, linked to two revisions.
     assessment = UpliftAssessment.objects.create(
-        user=user, bug_id=UPLIFT_BUG_ID, **UPLIFT_ASSESSMENT_ANSWERS
+        user=user, bug_id=UPLIFT_BUG_ID, **uplift_assessment_answers
     )
     UpliftRevision.link_revision_to_assessment(revision_id, assessment)
     UpliftRevision.link_revision_to_assessment(other_revision_id, assessment)
 
     url = reverse("uplift-assessment-edit-page", args=[revision_id, assessment.id])
     response = authenticated_client.post(
-        url, data=UPDATED_UPLIFT_ASSESSMENT_ANSWERS, HTTP_REFERER=f"/D{revision_id}"
+        url, data=updated_uplift_assessment_answers, HTTP_REFERER=f"/D{revision_id}"
     )
 
     assert response.status_code == 302, "A successful edit should redirect."
@@ -798,25 +819,30 @@ def test_edit_assessment_updates_every_linked_revision(
 @mock.patch("lando.ui.legacy.revisions.set_uplift_request_form_on_revision.apply_async")
 @pytest.mark.django_db
 def test_edit_assessment_rejects_assessment_from_another_bug(
-    mock_apply_async, authenticated_client, user, phabdouble
+    mock_apply_async,
+    authenticated_client,
+    user,
+    phabdouble,
+    updated_uplift_assessment_answers,
+    uplift_assessment_answers,
 ):
     """An assessment filed against a different bug cannot be edited from this page."""
     phabdouble.user(api_key=user.profile.phabricator_api_key)
 
     revision_id = phabdouble.revision(bug_id=UPLIFT_BUG_ID)["id"]
     assessment = UpliftAssessment.objects.create(
-        user=user, bug_id=UPLIFT_BUG_ID + 1, **UPLIFT_ASSESSMENT_ANSWERS
+        user=user, bug_id=UPLIFT_BUG_ID + 1, **uplift_assessment_answers
     )
 
     url = reverse("uplift-assessment-edit-page", args=[revision_id, assessment.id])
     response = authenticated_client.post(
-        url, data=UPDATED_UPLIFT_ASSESSMENT_ANSWERS, HTTP_REFERER=f"/D{revision_id}"
+        url, data=updated_uplift_assessment_answers, HTTP_REFERER=f"/D{revision_id}"
     )
 
     assert response.status_code == 302, "A rejected edit should redirect."
 
     assessment.refresh_from_db()
-    assert assessment.user_impact == UPLIFT_ASSESSMENT_ANSWERS["user_impact"], (
+    assert assessment.user_impact == uplift_assessment_answers["user_impact"], (
         "An assessment for another bug should be left untouched."
     )
     mock_apply_async.assert_not_called()
@@ -844,13 +870,14 @@ def test_link_assessment_rejects_assessments_the_revision_does_not_display(
     revision_bug_id,
     assessment_bug_id,
     expected_error,
+    uplift_assessment_answers,
 ):
     """A revision can only be linked to an assessment filed against its own bug."""
     phabdouble.user(api_key=user.profile.phabricator_api_key)
 
     revision_id = phabdouble.revision(bug_id=revision_bug_id)["id"]
     assessment = UpliftAssessment.objects.create(
-        user=user, bug_id=assessment_bug_id, **UPLIFT_ASSESSMENT_ANSWERS
+        user=user, bug_id=assessment_bug_id, **uplift_assessment_answers
     )
 
     response = authenticated_client.post(
@@ -870,7 +897,13 @@ def test_link_assessment_rejects_assessments_the_revision_does_not_display(
 
 @pytest.mark.django_db
 def test_uplift_creation_rejects_revision_without_bug(
-    authenticated_client, user, repo_mc, create_patch_revision, normal_patch, phabdouble
+    authenticated_client,
+    user,
+    repo_mc,
+    create_patch_revision,
+    normal_patch,
+    phabdouble,
+    uplift_assessment_answers,
 ):
     """An uplift request is refused when the tip revision carries no bug number."""
     phabdouble.user(api_key=user.profile.phabricator_api_key)
@@ -884,7 +917,7 @@ def test_uplift_creation_rejects_revision_without_bug(
         "source_revisions": [revision.revision_id],
         "repositories": [repo.name],
     }
-    form_data |= UPLIFT_ASSESSMENT_ANSWERS
+    form_data |= uplift_assessment_answers
 
     response = authenticated_client.post(
         url, data=form_data, HTTP_REFERER=f"/D{revision_id}"
@@ -910,7 +943,7 @@ def test_uplift_creation_rejects_revision_without_bug(
 @mock.patch("lando.ui.legacy.revisions.set_uplift_request_form_on_revision.apply_async")
 @pytest.mark.django_db
 def test_patch_assessment_form_invalid(
-    mock_apply_async, authenticated_client, user, phabdouble
+    mock_apply_async, authenticated_client, user, phabdouble, assessment_form_data
 ):
     phabdouble.user(api_key=user.profile.phabricator_api_key)
 
@@ -918,20 +951,13 @@ def test_patch_assessment_form_invalid(
     url = reverse("uplift-assessment-page", args=[revision_id])
 
     # Form is invalid because required fields are missing or invalid.
-    invalid_data = {
+    invalid_data = assessment_form_data(
         # Required field left empty.
-        "user_impact": "",
-        "covered_by_testing": "yes",
-        "fix_verified_in_nightly": "no",
-        "needs_manual_qe_testing": "yes",
+        user_impact="",
         # Required as `needs_manual_qe_testing` is `yes`.
-        "qe_testing_reproduction_steps": "",
-        "risk_associated_with_patch": "low",
-        "risk_level_explanation": "Low risk because it's well-tested.",
-        "has_string_changes": "False",
-        "string_changes": "",
-        "is_android_affected": "no",
-    }
+        needs_manual_qe_testing="yes",
+        qe_testing_reproduction_steps="",
+    )
 
     response = authenticated_client.post(
         url, data=invalid_data, HTTP_REFERER=f"/D{revision_id}"
@@ -957,7 +983,7 @@ def test_patch_assessment_form_invalid(
 @mock.patch("lando.ui.legacy.revisions.set_uplift_request_form_on_revision.apply_async")
 @pytest.mark.django_db
 def test_link_assessment_links_existing_form(
-    mock_apply_async, authenticated_client, user, phabdouble
+    mock_apply_async, authenticated_client, user, phabdouble, uplift_assessment_answers
 ):
     """Linking endpoint should tie an existing assessment to a revision."""
     phabdouble.user(api_key=user.profile.phabricator_api_key)
@@ -966,7 +992,7 @@ def test_link_assessment_links_existing_form(
     referrer = f"/D{revision_id}"
 
     assessment = UpliftAssessment.objects.create(
-        user=user, bug_id=UPLIFT_BUG_ID, **UPLIFT_ASSESSMENT_ANSWERS
+        user=user, bug_id=UPLIFT_BUG_ID, **uplift_assessment_answers
     )
     url = reverse("uplift-assessment-link-page", args=[revision_id])
 
@@ -1014,7 +1040,7 @@ def test_link_assessment_links_existing_form(
 @mock.patch("lando.ui.legacy.revisions.set_uplift_request_form_on_revision.apply_async")
 @pytest.mark.django_db
 def test_link_assessment_replaces_existing_form(
-    mock_apply_async, authenticated_client, user, phabdouble
+    mock_apply_async, authenticated_client, user, phabdouble, uplift_assessment_answers
 ):
     """Link endpoint should flash replacement message when swapping assessments."""
     phabdouble.user(api_key=user.profile.phabricator_api_key)
@@ -1023,7 +1049,7 @@ def test_link_assessment_replaces_existing_form(
     referrer = f"/D{revision_id}"
 
     previous_assessment = UpliftAssessment.objects.create(
-        user=user, bug_id=UPLIFT_BUG_ID, **UPLIFT_ASSESSMENT_ANSWERS
+        user=user, bug_id=UPLIFT_BUG_ID, **uplift_assessment_answers
     )
     replacement_assessment = UpliftAssessment.objects.create(
         user=user,
@@ -2989,7 +3015,7 @@ def test_assessment_bug_uses_selected_tips_with_gaps(phabdouble):
 @mock.patch("lando.ui.legacy.revisions.set_uplift_request_form_on_revision.apply_async")
 @pytest.mark.django_db
 def test_batch_page_files_a_new_assessment_under_the_bug(
-    mock_apply_async, authenticated_client, user, phabdouble
+    mock_apply_async, authenticated_client, user, phabdouble, uplift_assessment_answers
 ):
     """Mixed-bug stacks sharing a tip bug can be assessed and linked together."""
     phabdouble.user(api_key=user.profile.phabricator_api_key)
@@ -3018,7 +3044,7 @@ def test_batch_page_files_a_new_assessment_under_the_bug(
         reverse("uplift-request-page"),
         data={
             "revision_ids": revisions_param,
-            **UPLIFT_ASSESSMENT_ANSWERS,
+            **uplift_assessment_answers,
         },
     )
 
@@ -3035,7 +3061,12 @@ def test_batch_page_files_a_new_assessment_under_the_bug(
 @mock.patch("lando.ui.legacy.revisions.set_uplift_request_form_on_revision.apply_async")
 @pytest.mark.django_db
 def test_batch_page_links_an_existing_assessment_without_duplicating(
-    mock_apply_async, authenticated_client, user, phabdouble, django_user_model
+    mock_apply_async,
+    authenticated_client,
+    user,
+    phabdouble,
+    django_user_model,
+    uplift_assessment_answers,
 ):
     """Reusing a colleague's assessment links it without creating another."""
     phabdouble.user(api_key=user.profile.phabricator_api_key)
@@ -3044,7 +3075,7 @@ def test_batch_page_links_an_existing_assessment_without_duplicating(
         username="colleague", email="colleague@example.com"
     )
     existing = UpliftAssessment.objects.create(
-        user=colleague, bug_id=UPLIFT_BUG_ID, **UPLIFT_ASSESSMENT_ANSWERS
+        user=colleague, bug_id=UPLIFT_BUG_ID, **uplift_assessment_answers
     )
 
     authenticated_client.post(
@@ -3052,7 +3083,7 @@ def test_batch_page_links_an_existing_assessment_without_duplicating(
         data={
             "revision_ids": str(revision_id),
             "assessment": existing.id,
-            **UPLIFT_ASSESSMENT_ANSWERS,
+            **uplift_assessment_answers,
         },
     )
 
@@ -3069,13 +3100,13 @@ def test_batch_page_links_an_existing_assessment_without_duplicating(
 @mock.patch("lando.ui.legacy.revisions.set_uplift_request_form_on_revision.apply_async")
 @pytest.mark.django_db
 def test_batch_page_files_the_users_legacy_assessment_under_the_bug(
-    mock_apply_async, authenticated_client, user, phabdouble
+    mock_apply_async, authenticated_client, user, phabdouble, uplift_assessment_answers
 ):
     """Reusing an assessment from before `bug_id` existed files it under the bug."""
     phabdouble.user(api_key=user.profile.phabricator_api_key)
     revision_id = phabdouble.revision(bug_id=UPLIFT_BUG_ID)["id"]
     legacy = UpliftAssessment.objects.create(
-        user=user, bug_id=None, **UPLIFT_ASSESSMENT_ANSWERS
+        user=user, bug_id=None, **uplift_assessment_answers
     )
 
     authenticated_client.post(
@@ -3083,7 +3114,7 @@ def test_batch_page_files_the_users_legacy_assessment_under_the_bug(
         data={
             "revision_ids": str(revision_id),
             "assessment": legacy.id,
-            **UPLIFT_ASSESSMENT_ANSWERS,
+            **uplift_assessment_answers,
         },
     )
 
@@ -3103,7 +3134,13 @@ def test_batch_page_files_the_users_legacy_assessment_under_the_bug(
 @mock.patch("lando.ui.legacy.revisions.set_uplift_request_form_on_revision.apply_async")
 @pytest.mark.django_db
 def test_batch_page_requires_stack_tips_to_share_a_bug(
-    mock_apply_async, authenticated_client, user, phabdouble, tip_bug_id, expected_error
+    mock_apply_async,
+    authenticated_client,
+    user,
+    phabdouble,
+    tip_bug_id,
+    expected_error,
+    uplift_assessment_answers,
 ):
     """Every selected tip needs the same bug, including branches of one stack."""
     phabdouble.user(api_key=user.profile.phabricator_api_key)
@@ -3124,7 +3161,7 @@ def test_batch_page_requires_stack_tips_to_share_a_bug(
         reverse("uplift-request-page"),
         data={
             "revision_ids": revisions_param,
-            **UPLIFT_ASSESSMENT_ANSWERS,
+            **uplift_assessment_answers,
         },
     )
 
@@ -3143,7 +3180,12 @@ def test_batch_page_requires_stack_tips_to_share_a_bug(
 @mock.patch("lando.ui.legacy.revisions.set_uplift_request_form_on_revision.apply_async")
 @pytest.mark.django_db
 def test_batch_page_links_an_existing_assessment_in_one_click(
-    mock_apply_async, authenticated_client, user, phabdouble, django_user_model
+    mock_apply_async,
+    authenticated_client,
+    user,
+    phabdouble,
+    django_user_model,
+    uplift_assessment_answers,
 ):
     """Linking from the batch page needs no answers and leaves the assessment as is."""
     phabdouble.user(api_key=user.profile.phabricator_api_key)
@@ -3155,7 +3197,7 @@ def test_batch_page_links_an_existing_assessment_in_one_click(
         username="colleague", email="colleague@example.com"
     )
     existing = UpliftAssessment.objects.create(
-        user=colleague, bug_id=UPLIFT_BUG_ID, **UPLIFT_ASSESSMENT_ANSWERS
+        user=colleague, bug_id=UPLIFT_BUG_ID, **uplift_assessment_answers
     )
 
     response = authenticated_client.post(
@@ -3175,7 +3217,7 @@ def test_batch_page_links_an_existing_assessment_in_one_click(
     )
     existing.refresh_from_db()
     assert existing.user == colleague, "A linked assessment should keep its author."
-    assert existing.user_impact == UPLIFT_ASSESSMENT_ANSWERS["user_impact"], (
+    assert existing.user_impact == uplift_assessment_answers["user_impact"], (
         "Linking should leave the assessment's answers unchanged."
     )
     assert set(
@@ -3191,13 +3233,13 @@ def test_batch_page_links_an_existing_assessment_in_one_click(
 @mock.patch("lando.ui.legacy.revisions.set_uplift_request_form_on_revision.apply_async")
 @pytest.mark.django_db
 def test_batch_page_link_rejects_an_assessment_from_another_bug(
-    mock_apply_async, authenticated_client, user, phabdouble
+    mock_apply_async, authenticated_client, user, phabdouble, uplift_assessment_answers
 ):
     """Only an assessment filed against the revisions' bug may be linked."""
     phabdouble.user(api_key=user.profile.phabricator_api_key)
     revision_id = phabdouble.revision(bug_id=UPLIFT_BUG_ID)["id"]
     other_bug = UpliftAssessment.objects.create(
-        user=user, bug_id=UPLIFT_BUG_ID + 1, **UPLIFT_ASSESSMENT_ANSWERS
+        user=user, bug_id=UPLIFT_BUG_ID + 1, **uplift_assessment_answers
     )
 
     response = authenticated_client.post(
@@ -3216,10 +3258,10 @@ def test_batch_page_link_rejects_an_assessment_from_another_bug(
 
 
 @pytest.mark.django_db
-def test_display_answers_resolves_choice_labels(user):
+def test_display_answers_resolves_choice_labels(user, uplift_assessment_answers):
     """Every question is returned, with choice fields in human-readable form."""
     assessment = UpliftAssessment.objects.create(
-        user=user, bug_id=UPLIFT_BUG_ID, **UPLIFT_ASSESSMENT_ANSWERS
+        user=user, bug_id=UPLIFT_BUG_ID, **uplift_assessment_answers
     )
 
     answers = {answer.label: answer.value for answer in assessment.display_answers()}
@@ -3234,20 +3276,20 @@ def test_display_answers_resolves_choice_labels(user):
     assert answers[labels["risk_associated_with_patch"]] == "Low", (
         "`risk_associated_with_patch` should be shown as its label."
     )
-    assert answers[labels["user_impact"]] == UPLIFT_ASSESSMENT_ANSWERS["user_impact"], (
+    assert answers[labels["user_impact"]] == uplift_assessment_answers["user_impact"], (
         "A free-text field should be shown exactly as it was entered."
     )
 
 
 @pytest.mark.django_db
 def test_batch_page_offers_the_bugs_existing_assessments(
-    authenticated_client, user, phabdouble
+    authenticated_client, user, phabdouble, uplift_assessment_answers
 ):
     """The page shows the assessments already filed against the revisions' bug."""
     phabdouble.user(api_key=user.profile.phabricator_api_key)
     revision_id = phabdouble.revision(bug_id=UPLIFT_BUG_ID)["id"]
     assessment = UpliftAssessment.objects.create(
-        user=user, bug_id=UPLIFT_BUG_ID, **UPLIFT_ASSESSMENT_ANSWERS
+        user=user, bug_id=UPLIFT_BUG_ID, **uplift_assessment_answers
     )
 
     response = authenticated_client.get(

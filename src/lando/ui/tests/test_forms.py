@@ -49,26 +49,13 @@ def test_user_settings(phabricator_api_key, is_valid):
     ],
 )
 def test_uplift_assessment_link_form_revision_ids(
-    revision_ids_input, expected_output, should_be_valid, db
+    revision_ids_input, expected_output, should_be_valid, db, assessment_form_data
 ):
     """Test the revision_ids field validation in UpliftAssessmentLinkForm."""
     # Create a test user for the form
     user = User.objects.create_user(username="testuser", email="test@example.com")
 
-    # Minimal valid form data with required uplift assessment fields
-    form_data = {
-        "revision_ids": revision_ids_input,
-        "user_impact": "Test impact",
-        "covered_by_testing": "yes",
-        "fix_verified_in_nightly": "yes",
-        "needs_manual_qe_testing": "no",
-        "qe_testing_reproduction_steps": "",
-        "risk_associated_with_patch": "low",
-        "risk_level_explanation": "Test explanation",
-        "has_string_changes": "False",
-        "string_changes": "",
-        "is_android_affected": "no",
-    }
+    form_data = assessment_form_data(revision_ids=revision_ids_input)
 
     form = UpliftAssessmentLinkForm(form_data, user=user)
 
@@ -144,22 +131,6 @@ def test__TransplantRequestForm(data, mailbox, errors):
         assert form.errors == errors
 
 
-def _assessment_form_data(**overrides) -> dict[str, str]:
-    """Return valid uplift assessment form data, with `overrides` applied."""
-    return {
-        "user_impact": "Test impact",
-        "covered_by_testing": "yes",
-        "fix_verified_in_nightly": "yes",
-        "needs_manual_qe_testing": "no",
-        "qe_testing_reproduction_steps": "",
-        "risk_associated_with_patch": "low",
-        "risk_level_explanation": "Test explanation",
-        "has_string_changes": "False",
-        "string_changes": "",
-        "is_android_affected": "no",
-    } | overrides
-
-
 @pytest.mark.parametrize(
     "answer,details,expected",
     (
@@ -168,9 +139,11 @@ def _assessment_form_data(**overrides) -> dict[str, str]:
         ("False", "", False),
     ),
 )
-def test_UpliftAssessmentForm_string_changes_answer(answer, details, expected):
+def test_UpliftAssessmentForm_string_changes_answer(
+    answer, details, expected, assessment_form_data
+):
     form = UpliftAssessmentForm(
-        _assessment_form_data(has_string_changes=answer, string_changes=details)
+        assessment_form_data(has_string_changes=answer, string_changes=details)
     )
 
     assert form.is_valid(), f"The form should be valid, got {form.errors}."
@@ -183,15 +156,17 @@ def test_UpliftAssessmentForm_string_changes_answer(answer, details, expected):
 
 
 @pytest.mark.parametrize("answer", ("", "maybe", "None"))
-def test_UpliftAssessmentForm_requires_string_changes_answer(answer):
-    form = UpliftAssessmentForm(_assessment_form_data(has_string_changes=answer))
+def test_UpliftAssessmentForm_requires_string_changes_answer(
+    answer, assessment_form_data
+):
+    form = UpliftAssessmentForm(assessment_form_data(has_string_changes=answer))
 
     assert not form.is_valid(), "A new assessment needs a Yes or No answer."
     assert "has_string_changes" in form.errors
 
 
-def test_UpliftAssessmentForm_missing_string_changes_answer():
-    data = _assessment_form_data()
+def test_UpliftAssessmentForm_missing_string_changes_answer(assessment_form_data):
+    data = assessment_form_data()
     del data["has_string_changes"]
 
     form = UpliftAssessmentForm(data)
