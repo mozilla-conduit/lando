@@ -222,7 +222,7 @@ class UpliftAssessment(BaseModel):
 
         return "Yes" if self.has_string_changes else "No"
 
-    def answer(self, name: str, *, display: bool) -> Any:
+    def answer(self, name: str, *, display: bool) -> str:
         """Return the answer to the question stored in the field `name`.
 
         With `display`, a field with a `get_<field>_display` method answers with the
@@ -241,6 +241,8 @@ class UpliftAssessment(BaseModel):
         return [
             UpliftAssessmentAnswer(label=label, value=self.answer(name, display=True))
             for name, label in self.CONDUIT_FIELDS.items()
+            # Without a Yes/No answer, the question's answer is the details already.
+            if not (name == "string_changes" and self.has_string_changes is None)
         ]
 
     def to_conduit_json(self) -> dict[str, Any]:

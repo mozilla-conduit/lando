@@ -538,7 +538,12 @@ def test_string_changes_answer_in_conduit_json_and_display(
     assert displayed["String changes made/needed?"] == expected_answer, (
         "The page should show the same answer as the export."
     )
-    assert displayed["String changes details"] == expected_details
+    if has_string_changes is None:
+        assert "String changes details" not in displayed, (
+            "The page should not repeat an old answer as its details."
+        )
+    else:
+        assert displayed["String changes details"] == expected_details
 
 
 # Bug number set on the Phabricator revisions used by the uplift view tests.
