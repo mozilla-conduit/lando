@@ -29,6 +29,12 @@ class LandingBatch(BaseModel):
     # Minimum priority to start job at in a batch.
     PRIORITY_NAMESPACE = 1000
 
+    class Meta:
+        verbose_name_plural = "landing batches"
+
+    def __str__(self) -> str:
+        return f"{self.__class__.__name__} {self.id} [{self.landing_jobs.count()} jobs]"
+
     def unsubmit_jobs(self) -> list[int]:
         """UNSUBMIT any outstanding jobs that were not processed.
 

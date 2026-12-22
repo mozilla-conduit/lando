@@ -20,6 +20,7 @@ from lando.main.models import (
     BaseJob,
     CommitMap,
     ConfigurationVariable,
+    LandingBatch,
     LandingJob,
     Profile,
     Repo,
@@ -211,6 +212,7 @@ class LandingJobAdmin(JobAdmin):
         "landing_strategy",
         "is_pull_request_job",
         "target_repo",
+        "batch",
         "created_at",
         "updated_at",
     )
@@ -242,6 +244,18 @@ class LandingJobAdmin(JobAdmin):
                 )
 
         return summary
+
+
+class LandingBatchAdmin(admin.ModelAdmin):
+    class LandingJobInline(admin.TabularInline):
+        model = LandingJob
+        show_change_link = True
+        fields = ("id", "status")
+        readonly_fields = ("id", "status")
+        extra = 0
+
+    model = LandingBatch
+    inlines = [LandingJobInline]
 
 
 class UsedHackbotChoices(TextChoices):
@@ -779,3 +793,4 @@ admin.site.register(HackbotResolution, HackbotResolutionAdmin)
 admin.site.register(Profile, admin.ModelAdmin)
 admin.site.unregister(User)
 admin.site.register(User, CustomUserAdmin)
+admin.site.register(LandingBatch, LandingBatchAdmin)
