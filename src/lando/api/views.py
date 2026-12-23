@@ -92,6 +92,7 @@ def generate_warnings_and_blockers(
     pull_request: LandoPullRequest,
     request: HttpRequest,
     do_escape: bool = True,
+    is_push: bool = True,
 ) -> dict[str, list[str]]:
     """Run checks on a pull request and return blockers and warnings."""
     # PullRequestPatchHelper.diff doesn't include binary changes.
@@ -106,7 +107,7 @@ def generate_warnings_and_blockers(
         target_repo.hooks,
         [patch_helper],
     )
-    pr_checks = PullRequestChecks(pull_request.client, target_repo, request)
+    pr_checks = PullRequestChecks(pull_request.client, target_repo, request, is_push)
     pr_blockers = [chk.name() for chk in ALL_PULL_REQUEST_BLOCKERS]
     blockers += pr_checks.run(pr_blockers, pull_request)
     pr_warnings = [chk.name() for chk in ALL_PULL_REQUEST_WARNINGS]
@@ -395,7 +396,7 @@ class PullRequestChecksAPIView(PullRequestAPIView):
     ) -> JsonResponse:
         try:
             warnings_and_blockers = generate_warnings_and_blockers(
-                self.target_repo, self.pull_request, request
+                self.target_repo, self.pull_request, request, is_push=False
             )
         except LandoPullRequest.StaleMetadataException as exc:
             # The StaleMetadataException error message is safe for user consumption.
