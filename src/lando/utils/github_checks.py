@@ -708,18 +708,20 @@ ALL_PULL_REQUEST_WARNINGS = PullRequestWarning.__subclasses__()
 ALL_PULL_REQUEST_CHECKS = ALL_PULL_REQUEST_BLOCKERS + ALL_PULL_REQUEST_WARNINGS
 
 
+@dataclass
 class PullRequestChecks:
     """Utility class to check a GitHub pull request for a given list of issues."""
 
     client: GitHubAPIClient
     target_repo: Repo
     request: HttpRequest
+    is_push: bool = True
 
     def run(self, checks_list: list[str], pull_request: LandoPullRequest) -> list[str]:
         messages = []
 
         checks = [
-            chk()
+            chk(is_push=self.is_push)
             for chk in ALL_PULL_REQUEST_CHECKS
             if chk.name() in checks_list
         ]
