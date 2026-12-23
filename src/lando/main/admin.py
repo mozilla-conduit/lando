@@ -247,15 +247,18 @@ class LandingJobAdmin(JobAdmin):
 
 
 class LandingBatchAdmin(admin.ModelAdmin):
-    class LandingJobInline(admin.TabularInline):
+    class LandingJobInline(ReadOnlyInline):
         model = LandingJob
         show_change_link = True
         fields = ("id", "status")
-        readonly_fields = ("id", "status")
-        extra = 0
 
     model = LandingBatch
     inlines = [LandingJobInline]
+    list_display = ["id", "created_at", "landing_jobs__count"]
+
+    def landing_jobs__count(self, instance: LandingBatch) -> int:
+        """Return the count of landing jobs in the batch."""
+        return instance.landing_jobs.count()
 
 
 class UsedHackbotChoices(TextChoices):
