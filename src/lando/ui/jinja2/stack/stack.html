@@ -42,7 +42,9 @@
                                 {% endif %}
                             </td>
                             <td class="StackPage-revision-graph">
-                                <div class="StackPage-revision-graph-container">{% include "stack/partials/graph-drawing.html" %}</div>
+                                <div class="StackPage-revision-graph-container">
+                                    {% include "stack/partials/graph-drawing.html" %}
+                                </div>
                             </td>
                             <td class="StackPage-revision-bug">
                                 {% if revision["bug_id"] is not none %}
@@ -51,7 +53,9 @@
                                     -
                                 {% endif %}
                             </td>
-                            <td class="StackPage-revision-status">{% include "stack/partials/revision-status.html" %}</td>
+                            <td class="StackPage-revision-status">
+                                {% include "stack/partials/revision-status.html" %}
+                            </td>
                             <td class="StackPage-revision-title">
                                 <div class="StackPage-revision-title-text">
                                     <a href="{{ revision['url'] }}">{{ revision['id'] }}</a>: {{ revision['title'] }}
