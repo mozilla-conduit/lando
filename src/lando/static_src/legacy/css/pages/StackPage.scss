@@ -135,11 +135,15 @@
         font-size: 0.8rem;
     }
 
-    /* The "More" menu is secondary, unlike the green action buttons beside it. */
+    /* Secondary actions are white, unlike the green action that lands the revision. */
+    .StackPage-secondaryAction,
     .StackPage-moreActions-trigger {
         background: #fff;
         color: inherit;
         border: 1px solid $grey-lighter;
+    }
+
+    .StackPage-moreActions-trigger {
         min-width: 7rem;
     }
 
