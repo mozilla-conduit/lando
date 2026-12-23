@@ -1,5 +1,6 @@
 import logging
 from abc import ABC, abstractmethod
+from dataclasses import dataclass
 from typing import Iterable
 
 from django.http import HttpRequest
@@ -710,19 +711,9 @@ ALL_PULL_REQUEST_CHECKS = ALL_PULL_REQUEST_BLOCKERS + ALL_PULL_REQUEST_WARNINGS
 class PullRequestChecks:
     """Utility class to check a GitHub pull request for a given list of issues."""
 
-    _client: GitHubAPIClient
-    _request: HttpRequest
-    _target_repo: Repo
-
-    def __init__(
-        self,
-        client: GitHubAPIClient,
-        target_repo: Repo,
-        request: HttpRequest,
-    ):
-        self._client = client
-        self._target_repo = target_repo
-        self._request = request
+    client: GitHubAPIClient
+    target_repo: Repo
+    request: HttpRequest
 
     def run(self, checks_list: list[str], pull_request: LandoPullRequest) -> list[str]:
         messages = []
@@ -735,7 +726,7 @@ class PullRequestChecks:
 
         for check in checks:
             try:
-                if outcome := check.run(pull_request, self._target_repo, self._request):
+                if outcome := check.run(pull_request, self.target_repo, self.request):
                     messages.extend(outcome)
             except NotImplementedError:
                 messages.append(f"{check.name()} is not implemented")
