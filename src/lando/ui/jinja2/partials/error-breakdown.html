@@ -17,35 +17,35 @@ Expected variables:
         {% else %}
             While applying <a href="{{ job.error_breakdown.revision_id|phabricator_revision_url() }}">revision D{{
                 job.error_breakdown.revision_id }}</a> to <code>{{ tree }}</code>, the following files had
-            conflicts:
-        {% endif %}
-    </p>
-    {# Hackbot is resolving a waiting job's conflict, so there's nothing to rebase yet. #}
-    {% if job.status != "WAITING" %}
-        <p>
-            (Hint: try rebasing your changes on the latest commits from <code>{{ tree }}</code> and re-submitting.)
-        </p>
-    {% endif %}
-    <div class="content">
-        <ul>
-            {% for path in job.error_breakdown.failed_paths if path.path in rejects_paths %}
+                conflicts:
+                {% endif %}
+                </p>
+                {# Hackbot is resolving a waiting job's conflict, so there's nothing to rebase yet. #}
+                {% if job.status != "WAITING" %}
+                <p>
+                (Hint: try rebasing your changes on the latest commits from <code>{{ tree }}</code> and re-submitting.)
+                </p>
+                {% endif %}
+                <div class="content">
+                <ul>
+                {% for path in job.error_breakdown.failed_paths if path.path in rejects_paths %}
                 <li>
-                    <strong>{{ path.path }}</strong> @ <a href="{{ path.url }}">{{ path.changeset_id }}</a>
+                <strong>{{ path.path }}</strong> @ <a href="{{ path.url }}">{{ path.changeset_id }}</a>
                 </li>
                 {% if "content" not in rejects_paths[path.path] %}
-                    <p>Error parsing error for {{ path.path }}. See Raw error output below.</p>
+                <p>Error parsing error for {{ path.path }}. See Raw error output below.</p>
                 {% else %}
-                    {% set reject_lines = rejects_paths[path.path].content.split("\n") %}
-                    {% if reject_lines.__len__() < 3 %}
-                        <pre>{{ "\n".join(reject_lines) }}</pre>
-                    {% else %}
-                        <div>
-                            <pre class="snippet">{{ "\n".join(reject_lines[:2]) + "\n...\n" }}<button class="is-small is-light button toggle-content">expand diff</button></pre>
-                            <pre class="hidden-content">{{ "\n".join(reject_lines) }}<button class="is-small is-light button toggle-content">collapse diff</button></pre>
-                        </div>
-                    {% endif %}
+                {% set reject_lines = rejects_paths[path.path].content.split("\n") %}
+                {% if reject_lines.__len__() < 3 %}
+                <pre>{{ "\n".join(reject_lines) }}</pre>
+                {% else %}
+                <div>
+                <pre class="snippet">{{ "\n".join(reject_lines[:2]) + "\n...\n" }}<button class="is-small is-light button toggle-content">expand diff</button></pre>
+                <pre class="hidden-content">{{ "\n".join(reject_lines) }}<button class="is-small is-light button toggle-content">collapse diff</button></pre>
+                </div>
                 {% endif %}
-            {% endfor %}
-        </ul>
-    </div>
-{% endif %}
+                {% endif %}
+                {% endfor %}
+                </ul>
+                </div>
+                {% endif %}
