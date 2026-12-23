@@ -50,6 +50,7 @@ from lando.try_api.api import (
 )
 from lando.ui import jobs, pull_requests
 from lando.ui.legacy import pages, revisions, user_settings
+from lando.ui.uplift.views import UpliftHelpView
 from lando.ui.views import RobotsTXTView
 from lando.utils.ninja_auth import api as auth_api
 
@@ -78,6 +79,7 @@ urlpatterns += [
     ),
     path("manage_api_key/", user_settings.manage_api_key, name="user-settings"),
     path("uplift/", revisions.UpliftRequestView.as_view(), name="uplift-page"),
+    path("uplift/help/", UpliftHelpView.as_view(), name="uplift-help-page"),
     path(
         "uplift/request/",
         revisions.UpliftAssessmentBatchLinkView.as_view(),
