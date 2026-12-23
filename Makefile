@@ -1,9 +1,10 @@
 SHELL := /bin/bash
 DOCKER := $(shell which docker)
 DOCKER_COMPOSE := ${DOCKER} compose
-ARGS_TESTS ?=
 ARGS_BUILD ?=
 ARGS_BENCH ?=
+ARGS_TESTS ?=
+ARGS_UPGRADE ?=
 
 # Targets like `format`, `migrations`, `upgrade-requirements` and `build-js`
 # write into the bind-mounted working copy, so the container runs as the caller.
@@ -95,6 +96,6 @@ upgrade-npm-packages: ## update package-lock.json
 	${BASE_COMMAND} npm install --before="$(shell date -I -d '7 days ago')"
 
 .PHONY: upgrade-requirements
-upgrade-requirements: UPGRADE_ARGS=--upgrade
-upgrade-requirements: ## upgrade packages in requirements.txt. Pass `UPGRADE_ARGS=` to the `make` call to only regenerate the file without upgrades. `--no-cooldown` Is also available.
-	${BASE_COMMAND} lando generate_requirements ${UPGRADE_ARGS}
+upgrade-requirements: ARGS_UPGRADE=--upgrade
+upgrade-requirements: ## upgrade packages in requirements.txt. Pass `ARGS_UPGRADE=` to the `make` call to only regenerate the file without upgrades. `--no-cooldown` Is also available.
+	${BASE_COMMAND} lando generate_requirements ${ARGS_UPGRADE}
