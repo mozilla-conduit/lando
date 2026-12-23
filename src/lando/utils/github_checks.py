@@ -3,6 +3,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Iterable
 
+from django.contrib.auth.models import AnonymousUser
 from django.http import HttpRequest
 from typing_extensions import override
 
@@ -65,6 +66,8 @@ class PullRequestUserSCMLevelBlocker(PullRequestBlocker):
     ) -> list[str]:
         # We specifically check the direct user permissions, rather than the union of
         # those that could have been inherited from group or other roles (e.g., admin).
+        if not self.is_push and request.user == AnonymousUser():
+            return []
         if target_repo.required_permission in request.user.get_user_permissions():
             return []
 
