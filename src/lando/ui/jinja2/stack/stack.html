@@ -42,7 +42,11 @@
                                 {% endif %}
                             </td>
                             <td class="StackPage-revision-graph">
-                                <div class="StackPage-revision-graph-container">{% include "stack/partials/graph-drawing.html" %}</div>
+                                <div class="StackPage-revision-graph-container">
+                                    {% if draw_graph %}
+                                        {% include "stack/partials/graph-drawing.html" %}
+                                    {% endif %}
+                                </div>
                             </td>
                             <td class="StackPage-revision-bug">
                                 {% if revision["bug_id"] is not none %}
