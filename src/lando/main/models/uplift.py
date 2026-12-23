@@ -78,9 +78,14 @@ class UpliftAssessment(BaseModel):
         "qe_testing_reproduction_steps": "Steps to reproduce for manual QE testing",
         "risk_associated_with_patch": "Risk associated with taking this patch",
         "risk_level_explanation": "Explanation of risk level",
-        "string_changes": "String changes made/needed?",
+        "has_string_changes": "String changes made/needed?",
+        "string_changes": "String changes details",
         "is_android_affected": "Is Android affected?",
     }
+
+    # Fields of `CONDUIT_FIELDS` exported by their label, "Yes" or "No", rather
+    # than by their stored value, which is a boolean.
+    CONDUIT_DISPLAYED_FIELDS = ("has_string_changes",)
 
     # User who submitted the form.
     user = models.ForeignKey(User, on_delete=models.DO_NOTHING)
@@ -125,7 +130,14 @@ class UpliftAssessment(BaseModel):
 
     risk_level_explanation = models.TextField(blank=False)
 
-    string_changes = models.TextField(blank=False)
+    # Whether string changes were made or are needed. It is `None` on the
+    # assessments from before the question had a Yes/No answer, whose free-text
+    # answer is in `string_changes`; the form requires it on any new assessment.
+    has_string_changes = models.BooleanField(blank=True, null=True, default=None)
+
+    # Details of the string changes. On assessments with no `has_string_changes`,
+    # this is the whole answer to the question.
+    string_changes = models.TextField(blank=True)
 
     is_android_affected = models.CharField(
         blank=False,
@@ -199,23 +211,45 @@ class UpliftAssessment(BaseModel):
 
         return requested
 
+    def get_has_string_changes_display(self) -> str:
+        """Return the answer to the string changes question, as `get_FOO_display` would.
+
+        That is "Yes" or "No", or for an assessment from before the question had
+        a Yes/No answer, the free text that was entered instead.
+        """
+        if self.has_string_changes is None:
+            return self.string_changes
+
+        return "Yes" if self.has_string_changes else "No"
+
+    def answer(self, name: str, *, display: bool) -> str:
+        """Return the answer to the question stored in the field `name`.
+
+        With `display`, a field with a `get_<field>_display` method answers with the
+        human-readable label it returns. Otherwise only the fields in
+        `CONDUIT_DISPLAYED_FIELDS` do, and the rest answer with their stored value.
+        """
+        get_display = getattr(self, f"get_{name}_display", None)
+
+        if get_display and (display or name in self.CONDUIT_DISPLAYED_FIELDS):
+            return get_display()
+
+        return getattr(self, name)
+
     def display_answers(self) -> list[UpliftAssessmentAnswer]:
         """Return every question on the form with its answer, for display."""
-        answers = []
-
-        for name, label in self.CONDUIT_FIELDS.items():
-            # Choice fields carry a `get_<field>_display` returning the human
-            # readable label; free-text fields are shown as they were entered.
-            get_display = getattr(self, f"get_{name}_display", None)
-            value = get_display() if get_display else getattr(self, name)
-            answers.append(UpliftAssessmentAnswer(label=label, value=value))
-
-        return answers
+        return [
+            UpliftAssessmentAnswer(label=label, value=self.answer(name, display=True))
+            for name, label in self.CONDUIT_FIELDS.items()
+            # Without a Yes/No answer, the question's answer is the details already.
+            if not (name == "string_changes" and self.has_string_changes is None)
+        ]
 
     def to_conduit_json(self) -> dict[str, Any]:
         """Return the assessment in Conduit API JSON format."""
         return {
-            label: getattr(self, name) for name, label in self.CONDUIT_FIELDS.items()
+            label: self.answer(name, display=False)
+            for name, label in self.CONDUIT_FIELDS.items()
         }
 
     def to_conduit_json_str(self) -> str:

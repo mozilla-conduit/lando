@@ -3,7 +3,6 @@ from unittest.mock import MagicMock
 import pytest
 
 from lando.api.legacy.stacks import RevisionStack
-from lando.conftest import UPLIFT_ASSESSMENT_ANSWERS
 from lando.jinja import tostatusbadgeclass, tostatusbadgename, uplift_status_label
 from lando.main.models import JobStatus
 from lando.main.models.uplift import (
@@ -112,7 +111,7 @@ def test_uplift_context_build_walks_stack_successfully():
 
 @pytest.mark.django_db
 def test_card_carries_every_job_queued_from_its_assessment(
-    user, repo_mc, django_assert_num_queries
+    user, repo_mc, django_assert_num_queries, uplift_assessment_answers
 ):
     """A submission is an assessment plus jobs, so all its jobs sit on one card.
 
@@ -126,14 +125,14 @@ def test_card_carries_every_job_queued_from_its_assessment(
     )
 
     assessment = UpliftAssessment.objects.create(
-        user=user, bug_id=bug_id, **UPLIFT_ASSESSMENT_ANSWERS
+        user=user, bug_id=bug_id, **uplift_assessment_answers
     )
 
     jobs = [create_job(assessment, repo) for repo in (beta, release)]
 
     # An unrelated assessment's job must not leak onto the card.
     other_assessment = UpliftAssessment.objects.create(
-        user=user, bug_id=bug_id, **UPLIFT_ASSESSMENT_ANSWERS
+        user=user, bug_id=bug_id, **uplift_assessment_answers
     )
     other_job = create_job(other_assessment, beta)
 
@@ -158,7 +157,9 @@ def test_card_carries_every_job_queued_from_its_assessment(
 
 
 @pytest.mark.django_db
-def test_card_lists_the_revisions_an_uplift_was_requested_for(user):
+def test_card_lists_the_revisions_an_uplift_was_requested_for(
+    user, uplift_assessment_answers
+):
     """Requesting an uplift records no revision link, so the card reads submissions.
 
     `UpliftRequestView` only stores `requested_revision_ids`, so without this
@@ -166,7 +167,7 @@ def test_card_lists_the_revisions_an_uplift_was_requested_for(user):
     """
     bug_id = 515151
     assessment = UpliftAssessment.objects.create(
-        user=user, bug_id=bug_id, **UPLIFT_ASSESSMENT_ANSWERS
+        user=user, bug_id=bug_id, **uplift_assessment_answers
     )
     UpliftSubmission.objects.create(
         requested_by=user, assessment=assessment, requested_revision_ids=[100, 200]
@@ -185,7 +186,9 @@ def test_card_lists_the_revisions_an_uplift_was_requested_for(user):
 
 
 @pytest.mark.django_db
-def test_cards_include_assessments_authored_by_other_users(user, django_user_model):
+def test_cards_include_assessments_authored_by_other_users(
+    user, django_user_model, uplift_assessment_answers
+):
     """A bug's assessments are shown whoever wrote them."""
     bug_id = 606060
     other_user = django_user_model.objects.create_user(
@@ -193,10 +196,10 @@ def test_cards_include_assessments_authored_by_other_users(user, django_user_mod
     )
 
     mine = UpliftAssessment.objects.create(
-        user=user, bug_id=bug_id, **UPLIFT_ASSESSMENT_ANSWERS
+        user=user, bug_id=bug_id, **uplift_assessment_answers
     )
     theirs = UpliftAssessment.objects.create(
-        user=other_user, bug_id=bug_id, **UPLIFT_ASSESSMENT_ANSWERS
+        user=other_user, bug_id=bug_id, **uplift_assessment_answers
     )
 
     cards = UpliftContext.build_assessment_cards(
@@ -209,18 +212,20 @@ def test_cards_include_assessments_authored_by_other_users(user, django_user_mod
 
 
 @pytest.mark.django_db
-def test_only_the_linked_assessments_card_is_marked_linked(user):
+def test_only_the_linked_assessments_card_is_marked_linked(
+    user, uplift_assessment_answers
+):
     """Just the assessment attached to the revision is flagged as linked."""
     bug_id = 707070
     revision_id = 100
 
     linked = UpliftAssessment.objects.create(
-        user=user, bug_id=bug_id, **UPLIFT_ASSESSMENT_ANSWERS
+        user=user, bug_id=bug_id, **uplift_assessment_answers
     )
     UpliftRevision.link_revision_to_assessment(revision_id, linked)
 
     other = UpliftAssessment.objects.create(
-        user=user, bug_id=bug_id, **UPLIFT_ASSESSMENT_ANSWERS
+        user=user, bug_id=bug_id, **uplift_assessment_answers
     )
 
     cards = {
@@ -242,7 +247,9 @@ def test_only_the_linked_assessments_card_is_marked_linked(user):
 
 
 @pytest.mark.django_db
-def test_mainline_revision_shows_only_the_uplifts_requested_from_it(user):
+def test_mainline_revision_shows_only_the_uplifts_requested_from_it(
+    user, uplift_assessment_answers
+):
     """A mainline revision is not an uplift, so only its own uplift requests show.
 
     Other assessments on the bug belong to uplift revisions and would only
@@ -252,13 +259,13 @@ def test_mainline_revision_shows_only_the_uplifts_requested_from_it(user):
     revision_id = 100
 
     requested = UpliftAssessment.objects.create(
-        user=user, bug_id=bug_id, **UPLIFT_ASSESSMENT_ANSWERS
+        user=user, bug_id=bug_id, **uplift_assessment_answers
     )
     UpliftSubmission.objects.create(
         requested_by=user, assessment=requested, requested_revision_ids=[revision_id]
     )
     UpliftAssessment.objects.create(
-        user=user, bug_id=bug_id, **UPLIFT_ASSESSMENT_ANSWERS
+        user=user, bug_id=bug_id, **uplift_assessment_answers
     )
 
     mainline_cards = UpliftContext.build_assessment_cards(
@@ -277,7 +284,9 @@ def test_mainline_revision_shows_only_the_uplifts_requested_from_it(user):
 
 
 @pytest.mark.django_db
-def test_train_groups_list_each_jobs_stack_under_its_train(user, repo_mc, phabdouble):
+def test_train_groups_list_each_jobs_stack_under_its_train(
+    user, repo_mc, phabdouble, uplift_assessment_answers
+):
     """A card groups its jobs by train, then the stacks linked from outside Lando.
 
     A revision a job created is that job's stack tip, so linking it to the
@@ -289,7 +298,7 @@ def test_train_groups_list_each_jobs_stack_under_its_train(user, repo_mc, phabdo
         scm_type=SCMType.GIT, name="firefox-release", approval_required=True
     )
     assessment = UpliftAssessment.objects.create(
-        user=user, bug_id=bug_id, **UPLIFT_ASSESSMENT_ANSWERS
+        user=user, bug_id=bug_id, **uplift_assessment_answers
     )
     created = create_job(
         assessment, beta, JobStatus.LANDED, created_revision_ids=[301, 302]
@@ -408,12 +417,12 @@ def test_authoring_an_assessment_needs_an_uplift_revision_a_bug_and_a_login(user
 @pytest.mark.django_db
 @pytest.mark.parametrize("with_phabricator", [False, True])
 def test_train_stays_unknown_when_phabricator_cannot_say(
-    user, phabdouble, with_phabricator
+    user, phabdouble, with_phabricator, uplift_assessment_answers
 ):
     """A hand-linked stack keeps an unknown train without a lookup, or if it fails."""
     bug_id = 929292
     assessment = UpliftAssessment.objects.create(
-        user=user, bug_id=bug_id, **UPLIFT_ASSESSMENT_ANSWERS
+        user=user, bug_id=bug_id, **uplift_assessment_answers
     )
     UpliftRevision.link_revision_to_assessment(99999, assessment)
 
@@ -440,11 +449,13 @@ def test_train_stays_unknown_when_phabricator_cannot_say(
 
 
 @pytest.mark.django_db
-def test_train_groups_tell_hackbot_apart_by_its_commits(user, phabdouble):
+def test_train_groups_tell_hackbot_apart_by_its_commits(
+    user, phabdouble, uplift_assessment_answers
+):
     """A stack whose commits hackbot authored reads as hackbot's conflict fix."""
     bug_id = 939393
     assessment = UpliftAssessment.objects.create(
-        user=user, bug_id=bug_id, **UPLIFT_ASSESSMENT_ANSWERS
+        user=user, bug_id=bug_id, **uplift_assessment_answers
     )
     hackbot_diff = phabdouble.diff(
         commits=[

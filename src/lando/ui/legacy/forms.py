@@ -91,6 +91,15 @@ class UpliftAssessmentForm(forms.ModelForm):
         }
         labels = UpliftAssessment.CONDUIT_FIELDS
 
+    # The model allows `None` for the assessments from before this question had a
+    # Yes/No answer, but a new answer must be one or the other.
+    has_string_changes = forms.TypedChoiceField(
+        choices=[("True", "Yes"), ("False", "No")],
+        coerce=lambda value: value == "True",
+        widget=RadioSelect,
+        label=UpliftAssessment.CONDUIT_FIELDS["has_string_changes"],
+    )
+
     def clean(self):
         """Ensure QE reproduction steps are given if manual QE testing is required."""
         cleaned_data = super().clean()
