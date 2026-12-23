@@ -1,7 +1,9 @@
 import logging
 from abc import ABC, abstractmethod
+from dataclasses import dataclass
 from typing import Iterable
 
+from django.contrib.auth.models import AnonymousUser
 from django.http import HttpRequest
 from typing_extensions import override
 
@@ -23,10 +25,9 @@ logger = logging.getLogger("__name__")
 
 
 class PullRequestCheck(Check, ABC):
-    @classmethod
     @abstractmethod
     def run(
-        cls,
+        self,
         pull_request: LandoPullRequest,
         target_repo: Repo,
         request: HttpRequest,
@@ -57,19 +58,20 @@ class PullRequestUserSCMLevelBlocker(PullRequestBlocker):
         return "You have insufficient permissions to land or your access has expired."
 
     @override
-    @classmethod
     def run(
-        cls,
+        self,
         pull_request: LandoPullRequest,
         target_repo: Repo,
         request: HttpRequest,
     ) -> list[str]:
         # We specifically check the direct user permissions, rather than the union of
         # those that could have been inherited from group or other roles (e.g., admin).
+        if not self.is_push and request.user == AnonymousUser():
+            return []
         if target_repo.required_permission in request.user.get_user_permissions():
             return []
 
-        return [cls.description()]
+        return [self.description()]
 
 
 class PullRequestClosedBlocker(PullRequestBlocker):
@@ -86,15 +88,14 @@ class PullRequestClosedBlocker(PullRequestBlocker):
         return "Revision is closed."
 
     @override
-    @classmethod
     def run(
-        cls,
+        self,
         pull_request: LandoPullRequest,
         target_repo: Repo,
         request: HttpRequest,
     ) -> list[str]:
         if pull_request.state == pull_request.State.CLOSED:
-            return [cls.description()]
+            return [self.description()]
 
         return []
 
@@ -114,9 +115,8 @@ class PullRequestDiffAuthorIsKnownBlocker(PullRequestBlocker):
         return "Commit does not have proper author information."
 
     @override
-    @classmethod
     def run(
-        cls,
+        self,
         pull_request: LandoPullRequest,
         target_repo: Repo,
         request: HttpRequest,
@@ -131,7 +131,7 @@ class PullRequestDiffAuthorIsKnownBlocker(PullRequestBlocker):
                 or not commit["commit"]["author"]["email"]
             ):
                 messages.append(
-                    f"{cls.description()} {commit['sha']}: {commit['commit']['message']} ({commit['html_url']})"
+                    f"{self.description()} {commit['sha']}: {commit['commit']['message']} ({commit['html_url']})"
                 )
 
         return messages
@@ -151,15 +151,14 @@ class PullRequestAuthorPlannedChangesBlocker(PullRequestBlocker):
         return "The author has indicated they are planning changes to this revision."
 
     @override
-    @classmethod
     def run(
-        cls,
+        self,
         pull_request: LandoPullRequest,
         target_repo: Repo,
         request: HttpRequest,
     ) -> list[str]:
         if pull_request.is_draft:
-            return [cls.description()]
+            return [self.description()]
 
         return []
 
@@ -181,9 +180,8 @@ class PullRequestRevisionDataClassificationBlocker(PullRequestBlocker):
         )
 
     @override
-    @classmethod
     def run(
-        cls,
+        self,
         pull_request: LandoPullRequest,
         target_repo: Repo,
         request: HttpRequest,
@@ -191,7 +189,7 @@ class PullRequestRevisionDataClassificationBlocker(PullRequestBlocker):
         if "needs-data-classification" in [
             label["name"] for label in pull_request.labels
         ]:
-            return [cls.description()]
+            return [self.description()]
 
         return []
 
@@ -213,15 +211,14 @@ class PullRequestBaseBranchDoesNotMatchTree(PullRequestBlocker):
         return "The base branch for this PR doesn't match this Tree."
 
     @override
-    @classmethod
     def run(
-        cls,
+        self,
         pull_request: LandoPullRequest,
         target_repo: Repo,
         request: HttpRequest,
     ) -> list[str]:
         if pull_request.base_ref != target_repo.default_branch:
-            return [cls.description()]
+            return [self.description()]
 
         return []
 
@@ -240,15 +237,14 @@ class PullRequestConflictWithBaseBranch(PullRequestBlocker):
         return "This Pull Request has conflicts that must be resolved."
 
     @override
-    @classmethod
     def run(
-        cls,
+        self,
         pull_request: LandoPullRequest,
         target_repo: Repo,
         request: HttpRequest,
     ) -> list[str]:
         if pull_request.mergeable_state == pull_request.Mergeability.DIRTY:
-            return [cls.description()]
+            return [self.description()]
 
         return []
 
@@ -267,9 +263,8 @@ class PullRequestFailingCheck(PullRequestBlocker):
         return "This Pull Request has some failing checks"
 
     @override
-    @classmethod
     def run(
-        cls,
+        self,
         pull_request: LandoPullRequest,
         target_repo: Repo,
         request: HttpRequest,
@@ -289,7 +284,7 @@ class PullRequestFailingCheck(PullRequestBlocker):
             if pull_request.CheckConclusion.is_error(c.get("conclusion"))
         ]
         if blocking_checks := [c for c in failing_checks if c not in check_skiplist]:
-            return [f"{cls.description()}: {', '.join(blocking_checks)}."]
+            return [f"{self.description()}: {', '.join(blocking_checks)}."]
 
         # If all the failing checks were in the skiplist, we're good.
         return []
@@ -309,9 +304,8 @@ class PullRequestSecurityBugStatusFlagsBlocker(PullRequestBlocker):
         return "A referenced security bug is missing required status flags."
 
     @override
-    @classmethod
     def run(
-        cls,
+        self,
         pull_request: LandoPullRequest,
         target_repo: Repo,
         request: HttpRequest,
@@ -371,9 +365,8 @@ class PullRequestBlockingReviewersWarning(PullRequestWarning):
         return "Is missing reviews from requested reviewers."
 
     @override
-    @classmethod
     def run(
-        cls,
+        self,
         pull_request: LandoPullRequest,
         target_repo: Repo,
         request: HttpRequest,
@@ -385,10 +378,10 @@ class PullRequestBlockingReviewersWarning(PullRequestWarning):
 
         if reviewers:
             messages.append(
-                cls.description() + " Individuals: " + cls._reviewers_str(reviewers)
+                self.description() + " Individuals: " + self._reviewers_str(reviewers)
             )
         if teams:
-            messages.append(cls.description() + " Teams: " + cls._teams_str(teams))
+            messages.append(self.description() + " Teams: " + self._teams_str(teams))
 
         return messages
 
@@ -415,9 +408,8 @@ class PullRequestBlockingReviewsWarning(PullRequestWarning):
         return "Has a review intended to block landing."
 
     @override
-    @classmethod
     def run(
-        cls,
+        self,
         pull_request: LandoPullRequest,
         target_repo: Repo,
         request: HttpRequest,
@@ -438,7 +430,7 @@ class PullRequestBlockingReviewsWarning(PullRequestWarning):
                 except IndexError:
                     review_title = "(empty body)"
                 messages.append(
-                    f"{cls.description()} {review_title}… ({review['html_url']})"
+                    f"{self.description()} {review_title}… ({review['html_url']})"
                 )
 
         return messages
@@ -458,9 +450,8 @@ class PullRequestPreviouslyLandedWarning(PullRequestWarning):
         return "Has previously landed."
 
     @override
-    @classmethod
     def run(
-        cls,
+        self,
         pull_request: LandoPullRequest,
         target_repo: Repo,
         request: HttpRequest,
@@ -468,7 +459,7 @@ class PullRequestPreviouslyLandedWarning(PullRequestWarning):
         jobs = get_jobs_for_pull(target_repo, pull_request.number)
 
         if any(job.status == JobStatus.LANDED for job in jobs):
-            return [cls.description()]
+            return [self.description()]
 
         return []
 
@@ -487,9 +478,8 @@ class PullRequestNotAcceptedWarning(PullRequestWarning):
         return "Is not Accepted."
 
     @override
-    @classmethod
     def run(
-        cls,
+        self,
         pull_request: LandoPullRequest,
         target_repo: Repo,
         request: HttpRequest,
@@ -506,7 +496,7 @@ class PullRequestNotAcceptedWarning(PullRequestWarning):
         if any(review["state"] == pull_request.Review.APPROVED for review in reviews):
             return []
 
-        return [cls.description()]
+        return [self.description()]
 
 
 class PullRequestReviewsNotCurrentWarning(PullRequestWarning):
@@ -523,9 +513,8 @@ class PullRequestReviewsNotCurrentWarning(PullRequestWarning):
         return "No reviewer has accepted the current diff."
 
     @override
-    @classmethod
     def run(
-        cls,
+        self,
         pull_request: LandoPullRequest,
         target_repo: Repo,
         request: HttpRequest,
@@ -552,7 +541,7 @@ class PullRequestReviewsNotCurrentWarning(PullRequestWarning):
         ]:
             return []
 
-        return [cls.description()]
+        return [self.description()]
 
 
 class PullRequestMissingTestingTagWarning(PullRequestWarning):
@@ -569,9 +558,8 @@ class PullRequestMissingTestingTagWarning(PullRequestWarning):
         return "Pull request is missing a Testing Policy Project Tag."
 
     @override
-    @classmethod
     def run(
-        cls,
+        self,
         pull_request: LandoPullRequest,
         target_repo: Repo,
         request: HttpRequest,
@@ -587,7 +575,7 @@ class PullRequestMissingTestingTagWarning(PullRequestWarning):
             )
             != 1
         ):
-            return [cls.description()]
+            return [self.description()]
 
         return []
 
@@ -606,9 +594,8 @@ class PullRequestUnresolvedCommentsWarning(PullRequestWarning):
         return "Pull request has unresolved comments."
 
     @override
-    @classmethod
     def run(
-        cls,
+        self,
         pull_request: LandoPullRequest,
         target_repo: Repo,
         request: HttpRequest,
@@ -619,7 +606,7 @@ class PullRequestUnresolvedCommentsWarning(PullRequestWarning):
         for comment in commit_comments:
             if not comment["is_resolved"]:
                 messages.append(
-                    f"{cls.description()} {comment['body']} ({comment['url']})"
+                    f"{self.description()} {comment['body']} ({comment['url']})"
                 )
 
         return messages
@@ -639,9 +626,8 @@ class PullRequestMultipleAuthorsWarning(PullRequestWarning):
         return "Pull request has multiple authors."
 
     @override
-    @classmethod
     def run(
-        cls,
+        self,
         pull_request: LandoPullRequest,
         target_repo: Repo,
         request: HttpRequest,
@@ -657,7 +643,7 @@ class PullRequestMultipleAuthorsWarning(PullRequestWarning):
             )
             != 1
         ):
-            return [cls.description() + " " + cls._authors_str(authors)]
+            return [self.description() + " " + self._authors_str(authors)]
 
         return []
 
@@ -680,9 +666,8 @@ class PullRequestSecurityBugStatusFlagsUnverifiedWarning(PullRequestWarning):
         return "Security bug status flags could not be verified in Bugzilla."
 
     @override
-    @classmethod
     def run(
-        cls,
+        self,
         pull_request: LandoPullRequest,
         target_repo: Repo,
         request: HttpRequest,
@@ -726,31 +711,27 @@ ALL_PULL_REQUEST_WARNINGS = PullRequestWarning.__subclasses__()
 ALL_PULL_REQUEST_CHECKS = ALL_PULL_REQUEST_BLOCKERS + ALL_PULL_REQUEST_WARNINGS
 
 
+@dataclass
 class PullRequestChecks:
     """Utility class to check a GitHub pull request for a given list of issues."""
 
-    _client: GitHubAPIClient
-    _request: HttpRequest
-    _target_repo: Repo
-
-    def __init__(
-        self,
-        client: GitHubAPIClient,
-        target_repo: Repo,
-        request: HttpRequest,
-    ):
-        self._client = client
-        self._target_repo = target_repo
-        self._request = request
+    client: GitHubAPIClient
+    target_repo: Repo
+    request: HttpRequest
+    is_push: bool = True
 
     def run(self, checks_list: list[str], pull_request: LandoPullRequest) -> list[str]:
         messages = []
 
-        for check in [
-            chk for chk in ALL_PULL_REQUEST_CHECKS if chk.name() in checks_list
-        ]:
+        checks = [
+            chk(is_push=self.is_push)
+            for chk in ALL_PULL_REQUEST_CHECKS
+            if chk.name() in checks_list
+        ]
+
+        for check in checks:
             try:
-                if outcome := check.run(pull_request, self._target_repo, self._request):
+                if outcome := check.run(pull_request, self.target_repo, self.request):
                     messages.extend(outcome)
             except NotImplementedError:
                 messages.append(f"{check.name()} is not implemented")

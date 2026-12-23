@@ -1,11 +1,13 @@
 import hashlib
 import hmac
+import itertools
 import json
 from typing import Callable
 from unittest import mock
 from unittest.mock import PropertyMock
 
 import pytest
+from django.contrib.auth.models import Permission
 from django.test import Client
 from django.utils.html import escape
 
@@ -13,6 +15,7 @@ from lando.conftest import FAILING_CHECK_TYPES
 from lando.main.models import JobStatus, Repo, SCMType
 from lando.main.models.landing_job import LandingJob, add_revisions_to_job
 from lando.main.models.revision import Revision
+from lando.utils.github_checks import PullRequestUserSCMLevelBlocker
 from lando.utils.github_helpers import LandoPullRequest
 
 
@@ -580,6 +583,54 @@ class TestViewsPullRequestUpdateWebHook:
         assert mock_github_api_client.update_pull_request_body.call_count == 0
 
 
+@pytest.mark.parametrize("authenticated", (True, False))
+@mock.patch("lando.api.views.GitHubAPIClient")
+@mock.patch("lando.api.views.LandoPullRequest.fetch")
+@pytest.mark.django_db(transaction=True)
+def test__views_landing_job_pull_request_view__post_anonymous_no_perm(
+    mock_lpr_fetch: mock.Mock,
+    github_api_client: mock.Mock,
+    repo_mc: Callable,
+    repo_mc_github_api_client: mock.Mock,
+    create_mock_pull_request: Callable,
+    default_pr_commit_sha: str,
+    authenticated_client: Client,
+    direct_push_permission: Permission,
+    authenticated: bool,
+):
+    repo: Repo = repo_mc(SCMType.GIT)
+    # Ensure an authenticated client without the right permissions is not allowed to
+    # proceed.
+    repo.required_permission = f"main.{direct_push_permission.codename}"
+    repo.save()
+
+    github_api_client.return_value = repo_mc_github_api_client
+
+    mock_pr = create_mock_pull_request(repo_mc_github_api_client)
+    mock_lpr_fetch.return_value = mock_pr
+
+    if not authenticated:
+        authenticated_client.logout()
+
+    response = authenticated_client.post(
+        f"/api/pulls/{repo.name}/{mock_pr.number}/landing_jobs",
+        data={
+            "head_sha": default_pr_commit_sha,
+            "base_sha": "bbb123",
+            "pull_number": 1,
+            "old_warnings": [],
+        },
+        content_type="application/json",
+    )
+
+    if not authenticated:
+        assert response.status_code == 403
+    else:
+        assert response.status_code == 400
+        response_data = response.json()
+        assert PullRequestUserSCMLevelBlocker.description() in response_data["errors"]
+
+
 @mock.patch("lando.api.views.generate_warnings_and_blockers")
 @mock.patch("lando.api.views.GitHubAPIClient")
 @mock.patch("lando.api.views.LandoPullRequest.fetch")
@@ -757,15 +808,15 @@ def test__views_landing_job_pull_request_view__changed_head_sha(
 
 
 @pytest.mark.parametrize(
-    "failing_check_commit_type",
-    FAILING_CHECK_TYPES,
+    "failing_check_commit_type, authenticated",
+    tuple(itertools.product(FAILING_CHECK_TYPES, (True, False))),
 )
 @mock.patch("lando.api.views.GitHubAPIClient")
 @pytest.mark.django_db()
 def test__views__landing_job_pull_request_view__checks__standard(
     github_api_client: mock.Mock,
     repo_mc: Callable,
-    authenticated_client: mock.Mock,
+    authenticated_client: Client,
     repo_mc_github_api_client: mock.Mock,
     failing_check_commit_type: str,
     get_failing_check_commit_reason: Callable,
@@ -773,6 +824,7 @@ def test__views__landing_job_pull_request_view__checks__standard(
     diff_to_git_patch: Callable,
     parse_user_email: Callable,
     create_mock_pull_request: Callable,
+    authenticated: bool,
 ):
     repo = repo_mc(SCMType.GIT, hooks_to_disable=["PreventNSPRNSSCheck"])
     github_api_client.return_value = repo_mc_github_api_client
@@ -797,6 +849,11 @@ def test__views__landing_job_pull_request_view__checks__standard(
         commit_message=disallowed_revision["commitmsg"],
         patch=patch,
     )
+
+    if not authenticated:
+        # While there is a check for the user's permission,
+        # anonymous GET requests to the checks view should not trigger it.
+        authenticated_client.logout()
 
     checks = authenticated_client.get(
         f"/api/pulls/{repo.name}/{mock_pr.number}/checks",
@@ -935,7 +992,7 @@ def test__views__landing_job_pull_request_view__checks__prs(
     mock_pr_bug_ids: mock.Mock,
     github_api_client: mock.Mock,
     repo_mc: Callable,
-    authenticated_client: mock.Mock,
+    authenticated_client: Client,
     repo_mc_github_api_client: mock.Mock,
     get_failing_check_commit_reason: Callable,
     get_failing_check_diff: Callable,

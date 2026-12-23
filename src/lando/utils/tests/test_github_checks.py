@@ -242,12 +242,14 @@ def no_prefix_repo(repo_mc):
 
 
 def _run_blocker(pull_request, target_repo):
-    return PullRequestSecurityBugStatusFlagsBlocker.run(pull_request, target_repo, None)
+    return PullRequestSecurityBugStatusFlagsBlocker().run(
+        pull_request, target_repo, mock.Mock()
+    )
 
 
 def _run_warning(pull_request, target_repo):
-    return PullRequestSecurityBugStatusFlagsUnverifiedWarning.run(
-        pull_request, target_repo, None
+    return PullRequestSecurityBugStatusFlagsUnverifiedWarning().run(
+        pull_request, target_repo, mock.Mock()
     )
 
 
