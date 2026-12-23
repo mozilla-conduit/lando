@@ -82,7 +82,8 @@
                         <label class="label is-small">Uplift trains</label>
                         <div class="field is-grouped is-grouped-multiline m-0">
                             {% for checkbox in uplift.request_form.repositories %}
-                                <p class="control">
+                                <p class="control"
+                                   {% if checkbox.data.value.instance.is_esr %}data-esr{% endif %}>
                                     <label class="checkbox">{{ checkbox }}</label>
                                 </p>
                             {% endfor %}
