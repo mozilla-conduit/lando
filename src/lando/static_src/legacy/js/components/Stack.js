@@ -51,6 +51,33 @@ $.fn.stack = function () {
             $(this).attr("aria-expanded", "true");
             $(document).on("click.StackPage-moreActions", closeMoreActions);
         });
+        // Show the wontfix warning, and require its acknowledgement, only while a
+        // train it names is ticked.
+        function updateWontfixWarning() {
+            let warning = $(".uplift-request-modal [data-uplift-wontfix]");
+            let ticked = $('.uplift-request-modal input[name="repositories"]:checked')
+                .map(function () {
+                    return this.value;
+                })
+                .get();
+            let affected = 0;
+            warning.find("[data-wontfix-repo]").each(function () {
+                let isTicked = ticked.includes(this.dataset.wontfixRepo);
+                $(this).toggleClass("is-hidden", !isTicked);
+                affected += isTicked;
+            });
+            warning.toggleClass("is-hidden", !affected);
+            warning
+                .find('input[name="acknowledge_wontfix"]')
+                .prop("required", affected > 0);
+        }
+        $(".uplift-request-modal").on(
+            "change",
+            'input[name="repositories"]',
+            updateWontfixWarning,
+        );
+        updateWontfixWarning();
+
         $(".uplift-request-close").on("click", function () {
             $(".uplift-request-modal").removeClass("is-active");
         });

@@ -15,6 +15,7 @@ from lando.api.legacy.stacks import (
     get_diffs_by_phid,
     get_revisions_by_id,
 )
+from lando.api.legacy.uplift_wontfix import WontfixTrain, wontfix_trains
 from lando.api.legacy.validation import revision_id_to_int
 from lando.main.models import JobStatus, Repo
 from lando.main.models.uplift import (
@@ -167,6 +168,9 @@ class UpliftContext:
     docs_url: str
     train_api_url: str
 
+    # Uplift trains the bug is marked `wontfix` for, to warn the requester.
+    wontfix_trains: Sequence[WontfixTrain] = ()
+
     @property
     def linked_card(self) -> UpliftAssessmentCard | None:
         """Return the card of the assessment linked to this revision, if any."""
@@ -250,9 +254,16 @@ class UpliftContext:
         if cls.can_author_assessment(request, bug_id, is_uplift_revision):
             new_assessment_form = UpliftAssessmentForm()
 
+        can_create_submission = cls.can_create_submission(request)
+
         return cls(
             request_form=request_form,
-            can_create_uplift_submission=cls.can_create_submission(request),
+            can_create_uplift_submission=can_create_submission,
+            wontfix_trains=(
+                wontfix_trains(bug_id, Repo.objects.filter(approval_required=True))
+                if bug_id and can_create_submission
+                else ()
+            ),
             revision_id=revision_id,
             bug_id=bug_id,
             is_uplift_revision=is_uplift_revision,

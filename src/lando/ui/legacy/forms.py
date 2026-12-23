@@ -190,6 +190,18 @@ class UpliftRequestForm(UpliftAssessmentForm):
         initial=True,
     )
 
+    # Only rendered when the bug is marked `wontfix` for a train. The view
+    # requires the acknowledgement, since it knows the bug.
+    acknowledge_wontfix = forms.BooleanField(
+        label="Request uplift anyway", required=False
+    )
+    wontfix_reason = forms.CharField(
+        label="Reason (optional)",
+        required=False,
+        max_length=2000,
+        widget=forms.Textarea(attrs={"class": "textarea", "rows": 2}),
+    )
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
 
