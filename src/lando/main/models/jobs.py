@@ -102,6 +102,18 @@ class JobStatus(models.TextChoices):
         return [cls.FAILED, cls.LANDED, cls.CANCELLED, cls.ABORTED]
 
 
+class JobPriority(models.IntegerChoices):
+    """The priorities a user can choose for a landing job.
+
+    Higher values are processed first. Jobs that never choose one, and the ones
+    Lando prioritises itself (such as `SHIPPING` landings), use other values.
+    """
+
+    LOW = -1, gettext_lazy("Low")
+    NORMAL = 0, gettext_lazy("Normal")
+    HIGH = 1, gettext_lazy("High")
+
+
 @enum.unique
 class JobAction(enum.Enum):
     """Various actions that can be applied to a LandingJob.

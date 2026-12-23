@@ -50,6 +50,7 @@ from lando.main.models import (
     Repo,
     add_revisions_to_job,
 )
+from lando.main.models.jobs import JobPriority
 from lando.main.support import LegacyAPIException, diff_has_disallowed_author
 from lando.utils.phabricator import PhabricatorClient
 from lando.utils.tasks import admin_remove_phab_project
@@ -247,6 +248,8 @@ def post(phab: PhabricatorClient, user: User, data: dict) -> tuple[dict[str, int
             f"Flags must be one or more of {allowed_flags}; {invalid_flags} provided."
         )
         raise LegacyAPIException(400, error_message)
+
+    extra_job_options["priority"] = data.get("priority", JobPriority.NORMAL)
 
     if SHIPPING[0] in flags:
         extra_job_options["priority"] = 5

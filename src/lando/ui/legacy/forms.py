@@ -9,6 +9,7 @@ from django.forms.widgets import RadioSelect
 from lando.api.legacy.uplift import is_uplift_resolution_enabled
 from lando.api.legacy.validation import REVISION_ID_RE, parse_revision_ids
 from lando.main.models import Repo, Revision
+from lando.main.models.jobs import JobPriority
 from lando.main.models.uplift import (
     UpliftAssessment,
     UpliftTargetSelectionMethod,
@@ -22,6 +23,14 @@ class TransplantRequestForm(forms.Form):
         widget=forms.widgets.HiddenInput, required=False
     )
     flags = forms.JSONField(widget=forms.widgets.HiddenInput, required=False)
+    priority = forms.TypedChoiceField(
+        choices=JobPriority.choices,
+        coerce=int,
+        empty_value=JobPriority.NORMAL,
+        initial=JobPriority.NORMAL,
+        required=False,
+        widget=RadioSelect,
+    )
     do_not_submit = forms.BooleanField(required=False)
 
     # Mailbox fields.
