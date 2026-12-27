@@ -11,6 +11,7 @@ from lando import test_settings as settings
 from lando.main import scm
 from lando.main.models import JobStatus, LandingJob, Revision
 from lando.main.models.commit_map import CommitMap
+from lando.main.models.uplift import UpliftAssessment, UpliftJob, UpliftSubmission
 from lando.main.scm import SCMType
 from lando.treestatus.models import TreeStatus
 
@@ -357,4 +358,109 @@ def test_navbar_shows_logged_in_email(client: Client, user: User):
     )
     assert f"Logged in as <strong>{user.email}</strong>" in page_html, (
         "The settings modal should name the logged in account."
+    )
+
+
+@pytest.fixture
+def make_uplift_job(
+    user: User, repo_mc: Callable, new_treestatus_tree: Callable
+) -> Callable[..., UpliftJob]:
+    """Create an uplift job to `firefox-beta` for the given source revisions."""
+
+    def _make_uplift_job(
+        source_revision_ids: list[int], status: JobStatus, **fields
+    ) -> UpliftJob:
+        repo = repo_mc(SCMType.GIT, name="firefox-beta", approval_required=True)
+        new_treestatus_tree(tree=repo.name, status=TreeStatus.OPEN)
+
+        assessment = UpliftAssessment.objects.create(
+            user=user,
+            user_impact="Test impact",
+            risk_level_explanation="Low risk",
+            string_changes="None",
+        )
+        submission = UpliftSubmission.objects.create(
+            requested_by=user,
+            assessment=assessment,
+            requested_revision_ids=source_revision_ids,
+        )
+        job = UpliftJob.objects.create(
+            target_repo=repo, status=status, submission=submission, **fields
+        )
+        revisions = [
+            Revision.objects.create(revision_id=revision_id)
+            for revision_id in source_revision_ids
+        ]
+        job.add_revisions(revisions)
+        job.sort_revisions(revisions)
+        return job
+
+    return _make_uplift_job
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures("visible_job_revisions")
+def test_landed_uplift_job_view(client: Client, make_uplift_job: Callable):
+    job = make_uplift_job([123, 124], JobStatus.LANDED, created_revision_ids=[501, 502])
+
+    response = client.get(f"/uplift/jobs/{job.id}/")
+
+    assert response.status_code == 200, "The uplift job view should be accessible."
+    page_html = response.text
+    assert re.search(
+        r"Source revisions:</strong>\s*"
+        r'<a href="/D123/">D123</a> ← <a href="/D124/">D124</a>',
+        page_html,
+    ), "The job's source revisions should be listed, in order."
+    assert "<strong>Stack:</strong>" not in page_html, (
+        "An uplift job's source revisions aren't a stack."
+    )
+    assert "<strong>Revisions:</strong>" not in page_html, (
+        "The job view should not show an empty list of revisions."
+    )
+    assert re.search(
+        r"Uplift revisions:</strong>\s*"
+        rf'<a href="{settings.PHABRICATOR_URL}/D501">D501</a> ← '
+        rf'<a href="{settings.PHABRICATOR_URL}/D502">D502</a>',
+        page_html,
+    ), "The created uplift revisions should link to Phabricator."
+    assert re.search(r"Target repository:</strong>\s*firefox-beta", page_html), (
+        "The target repository should be shown."
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures("visible_job_revisions")
+def test_failed_uplift_job_view(client: Client, make_uplift_job: Callable):
+    job = make_uplift_job([123], JobStatus.FAILED, error="It failed.")
+
+    response = client.get(f"/uplift/jobs/{job.id}/")
+
+    assert response.status_code == 200, "The uplift job view should be accessible."
+    page_html = response.text
+    assert re.search(
+        r'Source revision:</strong>\s*<a href="/D123/">D123</a>', page_html
+    ), "A single source revision should be labelled in the singular."
+    assert re.search(r"Target repository:</strong>\s*firefox-beta", page_html), (
+        "The target repository should be shown for a job that didn't land."
+    )
+    assert "Uplift revision" not in page_html, (
+        "A job that created no revisions should not list any."
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures("visible_job_revisions")
+def test_landing_job_view_keeps_stack(
+    client: Client, repo_mc: Callable, make_landing_job: Callable
+):
+    job = make_landing_job(target_repo=repo_mc(SCMType.GIT), status=JobStatus.LANDED)
+
+    page_html = _fetch_job_view(client, job)
+
+    assert "<strong>Stack:</strong>" in page_html, (
+        "A landing job should still show its stack."
+    )
+    assert "Target repository" not in page_html, (
+        "The target repository line is only for uplift jobs."
     )

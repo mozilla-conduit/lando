@@ -2,6 +2,7 @@
 {% set show_error = show_error|default(True) %}
 {% set show_details = show_details|default(True) %}
 {% set has_revisions = job.revisions and job.revisions.exists() %}
+{% set is_uplift = job.type == "Uplift" %}
 <div class="StackPage-timeline-item">
     <div class="StackPage-timeline-itemStatus">
         <span class="{{ job|tostatusbadgeclass }}">{{ job|tostatusbadgename }}</span>
@@ -21,6 +22,14 @@
                 <strong>Pull request:</strong>
                 <a href="{{ url('pull-request', args=[job.target_repo.name, top_revision.pull_number]) }}">{{ job.target_repo.name }}#{{ top_revision.pull_number }}</a>
             </p>
+        {% elif show_details and has_revisions and is_uplift %}
+            <p>
+                <strong>Source {{ "revisions" if job.revisions.count() > 1 else "revision" }}:</strong>
+                {% for revision in job.revisions -%}
+                    {{- "" if loop.first else " ← " -}}
+                    <a href="{{ url('revisions-page', args=[revision.revision_id]) }}">D{{ revision.revision_id }}</a>
+                {%- endfor %}
+            </p>
         {% elif show_details and has_revisions %}
             {% set top_revision = job.revisions[0] %}
             {% if top_revision.revision_id %}
@@ -30,7 +39,21 @@
                 </p>
             {% endif %}
         {% endif %}
-        {% if show_details and has_revisions and not job.is_pull_request_job %}
+        {% if show_details and is_uplift %}
+            <p>
+                <strong>Target repository:</strong> {{ job.target_repo.name }}
+            </p>
+            {% if job.created_revision_ids %}
+                <p>
+                    <strong>Uplift {{ "revisions" if job.created_revision_ids|length > 1 else "revision" }}:</strong>
+                    {% for revision_id in job.created_revision_ids -%}
+                        {{- "" if loop.first else " ← " -}}
+                        <a href="{{ revision_id|phabricator_revision_url }}">D{{ revision_id }}</a>
+                    {%- endfor %}
+                </p>
+            {% endif %}
+        {% endif %}
+        {% if show_details and has_revisions and not job.is_pull_request_job and not is_uplift %}
             <p>
                 <strong>Revisions:</strong>
                 {% for i in job.serialized_landing_path -%}
