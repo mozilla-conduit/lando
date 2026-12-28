@@ -1,3 +1,4 @@
+import re
 from typing import Any, Callable
 from unittest import mock
 
@@ -11,6 +12,7 @@ from lando.main.models import (
     Repo,
 )
 from lando.main.scm import SCMType
+from lando.utils.phabricator import PhabricatorRevisionStatus
 
 
 @pytest.fixture
@@ -195,3 +197,47 @@ def test_RevisionView_graph_only_drawn_for_multiple_revisions(
     assert context_data["draw_graph"] is draw_graph, (
         "The stack graph should only be drawn when it connects revisions."
     )
+
+
+@pytest.mark.parametrize(
+    "status,closed",
+    [
+        (PhabricatorRevisionStatus.ACCEPTED, False),
+        (PhabricatorRevisionStatus.PUBLISHED, True),
+    ],
+)
+@pytest.mark.django_db(transaction=True)
+def test_RevisionView_stack_marks_current_revision(
+    authenticated_client: Client,
+    needs_data_classification_project: dict[str, Any],
+    mocked_repo_config: mock.Mock,
+    release_management_project,
+    phabdouble: PhabricatorDouble,
+    status: PhabricatorRevisionStatus,
+    closed: bool,
+):
+    phab_repo = phabdouble.repo()
+
+    revisions = []
+    for _ in range(3):
+        revisions.append(
+            phabdouble.revision(
+                diff=phabdouble.diff(),
+                repo=phab_repo,
+                depends_on=revisions[-1:],
+                status=status,
+            )
+        )
+
+    response = authenticated_client.get(f"/D{revisions[1]['id']}/")
+    html = response.content.decode()
+
+    radios = re.findall(r"<input[^>]*StackPage-revision-land-radio[^>]*>", html)
+    markers = html.count("StackPage-revision-current-marker")
+
+    if closed:
+        assert not radios, "Closed revisions can't be landed, so get no radio."
+        assert markers == 1, "Only the revision being viewed should be marked."
+    else:
+        assert len(radios) == len(revisions), "Landable revisions each get a radio."
+        assert markers == 0, "A radio already marks the revision being viewed."
