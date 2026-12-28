@@ -396,6 +396,45 @@ def test_GitSCM_apply_patch_git_base64(git_repo: Path, git_patch: Callable):
     assert no_version_patch == expected_patch
 
 
+def test_GitSCM_apply_patch_git_empty_commits(
+    git_repo: Path,
+    git_setup_user: Callable,
+    request: pytest.FixtureRequest,
+    tmp_path: Path,
+):
+    """Patches without a diff are applied as empty commits, with their message intact."""
+    clone_path = tmp_path / request.node.name
+    clone_path.mkdir()
+    scm = GitSCM(str(clone_path))
+    scm.clone(str(git_repo))
+    git_setup_user(str(clone_path))
+
+    def git(*args: str) -> str:
+        return subprocess.run(
+            ["git", *args], cwd=clone_path, capture_output=True, check=True, text=True
+        ).stdout
+
+    base = git("rev-parse", "HEAD").strip()
+
+    # Mix empty and non-empty commits, with and without a message body.
+    git("commit", "--allow-empty", "-m", "empty, subject only")
+    (clone_path / "some-file").write_text("content\n", encoding="utf-8")
+    git("add", "some-file")
+    git("commit", "-m", "not empty, subject only")
+    git("commit", "--allow-empty", "-m", "empty, with body", "-m", "The body.")
+
+    log_command = ("log", "--reverse", "--format=%T%n%B", f"{base}..HEAD")
+    expected_log = git(*log_command)
+    patches = git("format-patch", "--always", "--no-signature", "--stdout", base)
+    git("reset", "--hard", base)
+
+    scm.apply_patch_git(patches.encode("utf-8"))
+
+    assert git(*log_command) == expected_log, (
+        "Applied commits should have the same trees and messages as the originals."
+    )
+
+
 def test_GitSCM_apply_patch_git_aborts_on_failure(
     git_repo: Path,
     git_patch: Callable,
@@ -1273,6 +1312,41 @@ def test_GitSCM_add_diff_from_patches__add_remove_files_multiple_commits(
     diff = scm.add_diff_from_patches(patches)
 
     assert diff == "", "diff should be an empty string since no files were added"
+
+
+def test_GitSCM_add_diff_from_patches__empty_commit(
+    git_patch: Callable,
+    git_repo: Path,
+    git_setup_user: Callable,
+    request: pytest.FixtureRequest,
+    tmp_path: Path,
+):
+    """Test that an empty commit among the patches does not affect the diff."""
+    clone_path = tmp_path / request.node.name
+    clone_path.mkdir()
+    scm = GitSCM(str(clone_path))
+    scm.clone(str(git_repo))
+    git_setup_user(str(clone_path))
+
+    subprocess.run(
+        ["git", "commit", "--allow-empty", "-m", "empty"], cwd=clone_path, check=True
+    )
+    empty_patch = subprocess.run(
+        ["git", "format-patch", "--always", "-1", "--stdout"],
+        capture_output=True,
+        cwd=clone_path,
+        check=True,
+        text=True,
+    ).stdout
+    subprocess.run(
+        ["git", "reset", "--hard", "origin/main"], cwd=clone_path, check=True
+    )
+
+    expected_diff = scm.add_diff_from_patches(git_patch())
+    assert expected_diff, "The non-empty patch should generate a diff."
+
+    diff = scm.add_diff_from_patches(empty_patch + git_patch())
+    assert diff == expected_diff, "The empty commit should not affect the diff."
 
 
 # Bug 2059348. This is protected by the CommitMessageCheck blocker.
