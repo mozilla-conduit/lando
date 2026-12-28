@@ -39,6 +39,13 @@
                                            name="tip"
                                            type="radio"
                                            {% if phid == revision_phid %}checked{% endif %}>
+                                {% elif phid == revision_phid %}
+                                    {# Without a radio (landed or blocked), still show which
+                                       revision this page, and "Request Uplift", is for. #}
+                                    <span class="StackPage-revision-current-marker"
+                                          role="img"
+                                          aria-label="Revision shown on this page"
+                                          title="Revision shown on this page">▶</span>
                                 {% endif %}
                             </td>
                             <td class="StackPage-revision-graph">

@@ -53,6 +53,9 @@
             background: #ddefdd;
         }
     }
+    &-current-marker {
+        color: #3273dc;
+    }
     &-is-closed {
         .StackPage-blockerReason {
             display: none;
