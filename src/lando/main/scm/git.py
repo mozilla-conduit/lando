@@ -477,8 +477,11 @@ class GitSCM(AbstractSCM):
         return diff.lstrip()
 
     def _git_am(self, diff_name: str, *, keep_rejects: bool = False):
-        """Run git am with a fallback to clean-up on error."""
-        command = ["am", "--keep-cr"]
+        """Run git am with a fallback to clean-up on error.
+
+        Patches without a diff are applied as empty commits, rather than rejected.
+        """
+        command = ["am", "--keep-cr", "--empty=keep"]
         if keep_rejects:
             command.append("--reject")
         command.append(diff_name)
