@@ -9,7 +9,8 @@ from urllib.parse import urlsplit
 from django.conf import settings
 from django.contrib.auth import authenticate
 from django.core.handlers.wsgi import WSGIRequest
-from django.http import HttpRequest, HttpResponse
+from django.db import connection
+from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.template.loader import render_to_string
 from django.template.response import TemplateResponse
 from django.urls import resolve
@@ -20,6 +21,7 @@ from lando.utils.phabricator import (
     PhabricatorAPIException,
     PhabricatorCommunicationException,
 )
+from lando.utils.profiling import marker, profile
 
 logger = logging.getLogger(__name__)
 
@@ -184,6 +186,10 @@ class cProfileMiddleware:
 
     In addition, the following parameters can be passed to customize the report:
     - sort (see https://docs.python.org/3/library/profile.html#pstats.Stats.sort_stats for options).
+
+    Passing `profile=firefox` returns a profile for https://profiler.firefox.com instead,
+    with a marker for the view, its rendering, each Conduit call, each SQL query and each
+    call of a function decorated with `lando.utils.profiling.marker`.
     """
 
     @staticmethod
@@ -211,6 +217,9 @@ class cProfileMiddleware:
         if not self._should_profile(request):
             return
 
+        if request.GET["profile"] == "firefox":
+            return self._firefox_profile(request, view_func, view_args, view_kwargs)
+
         profiler = cProfile.Profile()
         profiler.runcall(view_func, request, *view_args, **view_kwargs)
         profiler.create_stats()
@@ -219,6 +228,33 @@ class cProfileMiddleware:
         stats.strip_dirs().sort_stats(request.GET.get("sort", "cumtime"))
         stats.print_stats()
         return HttpResponse(f"<pre>{out.getvalue()}</pre>")
+
+    @staticmethod
+    def _firefox_profile(
+        request: WSGIRequest,
+        view_func: Callable,
+        view_args: tuple,
+        view_kwargs: dict,
+    ) -> JsonResponse:
+        def record_query(
+            execute: Callable, sql: str, params: tuple, many: bool, context: dict
+        ) -> object:
+            with marker("SQL", sql):
+                return execute(sql, params, many, context)
+
+        with profile() as monitor, connection.execute_wrapper(record_query):
+            with marker("View", request.path):
+                response = view_func(request, *view_args, **view_kwargs)
+            if isinstance(response, TemplateResponse):
+                with marker("Render", response.template_name):
+                    response.render()
+
+        return JsonResponse(
+            monitor.as_profile(),
+            headers={
+                "Content-Disposition": 'attachment; filename="lando-profile.json"'
+            },
+        )
 
 
 class PhabricatorTokenAuthenticationMiddleware:

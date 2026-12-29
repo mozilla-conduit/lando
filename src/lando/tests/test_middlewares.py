@@ -114,6 +114,36 @@ def test_cors_acao_header(
         )
 
 
+@pytest.mark.django_db
+def test_cprofile_middleware_firefox_profile(authenticated_client: Client, user):
+    ConfigurationVariable.set(
+        ConfigurationKey.PROFILING_ENABLED, VariableTypeChoices.BOOL, "1"
+    )
+    user.is_staff = True
+    user.save()
+
+    response = authenticated_client.get("/treestatus/?profile=firefox")
+
+    assert response.status_code == 200
+    thread = response.json()["threads"][0]
+    names = {thread["stringArray"][name] for name in thread["markers"]["name"]}
+    assert {"View", "Render", "SQL"} <= names, f"Missing markers in {names}."
+
+
+@pytest.mark.django_db
+def test_cprofile_middleware_firefox_profile_not_staff(authenticated_client: Client):
+    ConfigurationVariable.set(
+        ConfigurationKey.PROFILING_ENABLED, VariableTypeChoices.BOOL, "1"
+    )
+
+    response = authenticated_client.get("/treestatus/?profile=firefox")
+
+    assert response.status_code == 200
+    assert response["Content-Type"].startswith("text/html"), (
+        "Users who are not staff should get the page instead of a profile."
+    )
+
+
 @pytest.mark.parametrize(
     "auth_header,method,path,auth__call_count",
     (

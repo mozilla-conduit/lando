@@ -41,6 +41,7 @@ from lando.ui.legacy.stacks import Edge, draw_stack_graph, sort_stack_topologica
 from lando.ui.uplift.context import UpliftContext
 from lando.ui.views import LandoView
 from lando.utils.phabricator import PhabricatorClient
+from lando.utils.profiling import marker
 from lando.utils.tasks import set_uplift_request_form_on_revision
 
 logger = logging.getLogger(__name__)
@@ -614,10 +615,11 @@ class RevisionView(LandoView):
 
         phids = set(revisions.keys())
         edges = {Edge(child=e[0], parent=e[1]) for e in stack["edges"]}
-        order = sort_stack_topological(
-            phids, edges, key=lambda x: int(revisions[x]["id"][1:])
-        )
-        drawing_width, drawing_rows = draw_stack_graph(phids, edges, order)
+        with marker("draw_stack_graph"):
+            order = sort_stack_topological(
+                phids, edges, key=lambda x: int(revisions[x]["id"][1:])
+            )
+            drawing_width, drawing_rows = draw_stack_graph(phids, edges, order)
 
         # Get the `Repo` object for the current revision.
         revision = revisions[revision_phid]

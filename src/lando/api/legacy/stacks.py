@@ -11,6 +11,7 @@ from lando.utils.phabricator import (
     PhabricatorClient,
     result_list_to_phid_dict,
 )
+from lando.utils.profiling import marker
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +55,7 @@ REVISION_ATTACHMENTS = {"reviewers": True, "reviewers-extra": True, "projects": 
 RevisionData = namedtuple("RevisionData", ("revisions", "diffs", "repositories"))
 
 
+@marker("request_extended_revision_data")
 def request_extended_revision_data(
     phab: PhabricatorClient,
     revision_phids: list[str],
@@ -97,6 +99,7 @@ def request_extended_revision_data(
     return RevisionData(revs, diffs, repos)
 
 
+@marker("get_revisions_by_phid")
 def get_revisions_by_phid(
     phab: PhabricatorClient, revision_phids: list[str]
 ) -> dict[str, dict]:
@@ -141,6 +144,7 @@ def get_revisions_by_id(
     return result_list_to_phid_dict(phab.expect(revs, "data"))
 
 
+@marker("get_diffs_by_revision_phid")
 def get_diffs_by_revision_phid(
     phab: PhabricatorClient, revision_phids: list[str]
 ) -> dict[str, dict]:

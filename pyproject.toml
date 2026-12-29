@@ -29,6 +29,7 @@ dependencies = [
     "mots",
     "MozPhab==2.25.0",
     "mozilla_django_oidc",
+    "mozsystemmonitor",
     "networkx",
     "psycopg2-binary",
     "python-hglib==2.6.2",

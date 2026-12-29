@@ -19,6 +19,8 @@ from typing import (
 import requests
 from django.conf import settings
 
+from lando.utils.profiling import marker
+
 logger = logging.getLogger(__name__)
 
 PHABRICATOR_API_KEY_HEADER = "X-Phabricator-API-Key"
@@ -200,7 +202,10 @@ class PhabricatorClient:
         logger.debug("call to conduit", extra=extra_data)
 
         try:
-            response = self.session.post(self.api_url + method, data=data).json()
+            with marker(
+                "Conduit", lambda: conduit_marker_text(method, extra_data["params"])
+            ):
+                response = self.session.post(self.api_url + method, data=data).json()
         except requests.RequestException as exc:
             raise PhabricatorCommunicationException(
                 "An error occurred when communicating with Phabricator"
@@ -357,6 +362,19 @@ class PhabricatorAPIException(Exception):
 
 class PhabricatorCommunicationException(PhabricatorAPIException):
     """Exception when communicating with Phabricator fails."""
+
+
+def conduit_marker_text(method: str, params: dict) -> str:
+    """Describe a Conduit call by its method and the size of its list parameters."""
+    details = [
+        f"{name}={len(value)}" if isinstance(value, list) else f"{name}={value}"
+        for name, value in (params | params.get("constraints", {})).items()
+        if isinstance(value, list)
+        or (isinstance(value, int) and name not in ("limit", "after", "before"))
+    ]
+    if params.get("after"):
+        details.append("next page")
+    return " ".join([method, *details])
 
 
 def result_list_to_phid_dict(

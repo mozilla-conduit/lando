@@ -52,6 +52,7 @@ from lando.main.models import (
 )
 from lando.main.support import LegacyAPIException, diff_has_disallowed_author
 from lando.utils.phabricator import PhabricatorClient
+from lando.utils.profiling import marker
 from lando.utils.tasks import admin_remove_phab_project
 
 logger = logging.getLogger(__name__)
@@ -128,6 +129,7 @@ def has_tick_tock_revision(
     )
 
 
+@marker("transplants.dryrun")
 def dryrun(phab: PhabricatorClient, user: User, data: dict) -> dict[str, Any]:
     """Perform a dryrun of a landing to check for warnings and blockers."""
     landing_path = _parse_transplant_request(data)["landing_path"]

@@ -29,6 +29,7 @@ from lando.ui.legacy.forms import (
 )
 from lando.utils.const import UPLIFT_DOCS_URL
 from lando.utils.phabricator import PhabricatorAPIException, PhabricatorClient
+from lando.utils.profiling import marker
 
 logger = logging.getLogger(__name__)
 
@@ -207,6 +208,7 @@ class UpliftContext:
         return tuple(card for card in self.bug_assessments if not card.is_linked)
 
     @classmethod
+    @marker("UpliftContext.build", "D{revision_id}")
     def build(
         cls,
         *,
