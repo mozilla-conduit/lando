@@ -877,13 +877,6 @@ def blocker_closed_revisions(
         return "Revision is closed."
 
 
-def blocker_open_ancestor(
-    revision: dict, diff: dict, stack_state: StackAssessmentState
-) -> str | None:
-    if revision["phid"] not in stack_state.landable_stack:
-        return "Has an open ancestor revision that is blocked."
-
-
 def blocker_author_planned_changes(
     revision: dict, diff: dict, stack_state: StackAssessmentState
 ) -> str | None:
@@ -1149,8 +1142,6 @@ REVISION_BLOCKER_CHECKS = [
     blocker_prevent_nsprnss_files,
     blocker_prevent_dot_github,
     blocker_security_bug_status_flags,
-    # This check needs to be last.
-    blocker_open_ancestor,
 ]
 
 WARNING_CHECKS = [
