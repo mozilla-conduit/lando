@@ -183,3 +183,62 @@ describe("$.fn.stack uplift request form", () => {
         ).toBe(false);
     });
 });
+
+// Render a stack of three revisions, with the middle one being shown.
+function renderRadios() {
+    document.body.innerHTML = `
+        <div class="StackPage-stack">
+            <input class="StackPage-revision-land-radio" id="D3" name="tip" type="radio">
+            <input class="StackPage-revision-land-radio" id="D2" name="tip" type="radio" checked>
+            <input class="StackPage-revision-land-radio" id="D1" name="tip" type="radio">
+        </div>
+    `;
+    $(".StackPage-stack").stack();
+}
+
+describe("$.fn.stack revision radios", () => {
+    afterEach(() => {
+        vi.unstubAllGlobals();
+    });
+
+    test("clicking another revision opens it and locks the radios", () => {
+        vi.stubGlobal("location", { href: "/D2" });
+        renderRadios();
+
+        $("#D3").trigger("click");
+
+        expect(window.location.href, "The page navigates to the revision.").toBe("/D3");
+        expect($(".StackPage-revision-land-radio:disabled").length).toBe(3);
+    });
+
+    test("clicking the revision being shown does not reload the page", () => {
+        vi.stubGlobal("location", { href: "/D2" });
+        renderRadios();
+
+        $("#D2").trigger("click");
+
+        expect(window.location.href, "The page stays where it is.").toBe("/D2");
+        expect(
+            $(".StackPage-revision-land-radio:disabled").length,
+            "The radios stay usable.",
+        ).toBe(0);
+    });
+
+    test("restoring the page from the back-forward cache restores the radios", () => {
+        vi.stubGlobal("location", { href: "/D2" });
+        renderRadios();
+        $("#D3").trigger("click");
+        document.getElementById("D3").checked = true;
+
+        window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+
+        expect(
+            $(".StackPage-revision-land-radio:disabled").length,
+            "The radios are enabled again.",
+        ).toBe(0);
+        expect(
+            $(".StackPage-revision-land-radio:checked").attr("id"),
+            "The revision being shown is selected again.",
+        ).toBe("D2");
+    });
+});
