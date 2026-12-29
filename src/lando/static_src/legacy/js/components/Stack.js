@@ -17,8 +17,25 @@ $.fn.stack = function () {
         let $radio = $stack.find(".StackPage-revision-land-radio");
 
         $radio.on("click", (e) => {
+            // The selected radio is the revision this page is already showing, so
+            // clicking it must not reload the page.
+            if (e.target.defaultChecked) {
+                return;
+            }
             window.location.href = "/" + e.target.id;
             $radio.attr({ disabled: true });
+        });
+
+        // Going back to this page restores it from the back-forward cache with the
+        // radios disabled and the one that was clicked selected. Put them back as
+        // the page rendered them.
+        $(window).on("pageshow", function (e) {
+            if (e.originalEvent && e.originalEvent.persisted) {
+                $radio.each(function () {
+                    this.disabled = false;
+                    this.checked = this.defaultChecked;
+                });
+            }
         });
 
         // Show the uplift request form modal when the "Request Uplift" button is clicked.
