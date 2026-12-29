@@ -192,6 +192,82 @@ def test_dryrun_open_parent(
     )
 
 
+@pytest.mark.django_db(transaction=True)
+def test_dryrun_blocked_revision_is_not_blamed_on_an_ancestor(
+    user,
+    phabdouble,
+    mocked_repo_config,
+    release_management_project,
+    needs_data_classification_project,
+):
+    """A revision blocked by its own checks has no blocked ancestor to report."""
+    d1 = phabdouble.diff()
+    phab_repo = phabdouble.repo()
+    r1 = phabdouble.revision(diff=d1, repo=phab_repo)
+    repo = Repo.objects.get(name=phab_repo["name"])
+
+    # The user has no right to land on the repo.
+    repo.required_permission = "main.scm_level_3"
+    repo.save()
+    user.user_permissions.clear()
+    user = type(user).objects.get(pk=user.pk)
+
+    result = legacy_api_transplants.dryrun(
+        phabdouble.get_phabricator_client(),
+        user,
+        {
+            "landing_path": [
+                {"revision_id": "D{}".format(r1["id"]), "diff_id": d1["id"]}
+            ]
+        },
+    )
+
+    assert "insufficient permissions" in result["blocker"], (
+        "The revision should be blocked for its own reason."
+    )
+    assert "open ancestor" not in result["blocker"], (
+        "A single revision has no ancestor that could block it."
+    )
+
+
+@pytest.mark.django_db(transaction=True)
+def test_dryrun_blocked_parent_blocks_child_once(
+    user,
+    phabdouble,
+    mocked_repo_config,
+    release_management_project,
+    needs_data_classification_project,
+):
+    d1 = phabdouble.diff()
+    d2 = phabdouble.diff()
+    repo = phabdouble.repo()
+
+    r1 = phabdouble.revision(
+        diff=d1, repo=repo, status=PhabricatorRevisionStatus.CHANGES_PLANNED
+    )
+    r2 = phabdouble.revision(diff=d2, repo=repo, depends_on=[r1])
+
+    result = legacy_api_transplants.dryrun(
+        phabdouble.get_phabricator_client(),
+        user,
+        {
+            "landing_path": [
+                {"revision_id": "D{}".format(r1["id"]), "diff_id": d1["id"]},
+                {"revision_id": "D{}".format(r2["id"]), "diff_id": d2["id"]},
+            ]
+        },
+    )
+
+    assert "planning changes" in result["blocker"], "The parent is blocked."
+    assert (
+        "Depends on D{} which is open and blocked.".format(r1["id"])
+        in (result["blocker"])
+    ), "The child should name the parent that blocks it."
+    assert "open ancestor" not in result["blocker"], (
+        "The child's blocker comes from its parent check, not a second ancestor check."
+    )
+
+
 @pytest.mark.parametrize("status", [JobStatus.SUBMITTED, JobStatus.CREATED])
 @pytest.mark.django_db(transaction=True)
 def test_dryrun_in_progress_transplant_blocks(
