@@ -129,6 +129,19 @@ const node = computed(() => CONFLICT_TREE[trail.value[trail.value.length - 1]]);
                 way you finish by completing the assessment on the tip of the stack,
                 which asks Release Management to review.
             </p>
+            <p>
+                moz-phab uplift reads its revision range like moz-phab submit. With Git,
+                the first revision is the base and is not submitted:
+                <code>moz-phab uplift origin/autoland my-branch --train beta</code>
+                submits the commits after origin/autoland. With Mercurial and Jujutsu,
+                the first revision is submitted:
+                <code>moz-phab uplift first_rev last_rev --train beta</code>. See the
+                <a
+                    href="https://github.com/mozilla-conduit/review#submitting-an-uplift-request"
+                    rel="noopener"
+                    >moz-phab README</a
+                >.
+            </p>
         </section>
 
         <section

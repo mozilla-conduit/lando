@@ -50,6 +50,18 @@ describe("UpliftHelp", () => {
         expect(wrapper.text()).toContain("Before you start");
     });
 
+    it("explains how moz-phab uplift reads its revision range", () => {
+        const wrapper = mount(UpliftHelp, { props: { data: DATA } });
+        const text = wrapper.text();
+        expect(text).toContain("the first revision is the base and is not submitted");
+        expect(text).toContain(
+            "With Mercurial and Jujutsu, the first revision is submitted",
+        );
+        expect(wrapper.find("a[href*='submitting-an-uplift-request']").exists()).toBe(
+            true,
+        );
+    });
+
     it("opens the section named in the URL fragment", () => {
         window.location.hash = "#statuses";
         const wrapper = mount(UpliftHelp, { props: { data: DATA } });
