@@ -49,6 +49,9 @@ picker: open while nothing is linked, and behind "Change" once something is.
         {% else %}
             <span>D{{ uplift.revision_id }} is ready for release manager review</span>
         {% endif %}
+        <a class="is-size-7 ml-2"
+           href="{{ uplift_help_section_url('request') }}"
+           target="_blank">How uplifts work</a>
         {# With nothing left to do, the items fold away behind one toggle. #}
         {% if uplift.is_ready_for_review %}
             <span class="UpliftReadiness-facts">Bug {{ uplift.bug_id }} · Assessment #{{ linked_card.assessment.id }}</span>

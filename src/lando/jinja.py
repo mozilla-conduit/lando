@@ -21,6 +21,7 @@ from lando.treestatus.models import (
     TreeStatus,
 )
 from lando.ui.legacy.forms import UserSettingsForm
+from lando.ui.uplift.help import uplift_help_section_url, uplift_help_url
 
 FAQ_URL = "https://wiki.mozilla.org/Phabricator/FAQ#Lando"
 SEC_BUG_DOCS = (
@@ -438,6 +439,8 @@ def environment(**options) -> Environment:
             "treeherder_link": treeherder_link,
             "new_settings_form": UserSettingsForm,
             "static_url": settings.STATIC_URL,
+            "uplift_help_section_url": uplift_help_section_url,
+            "uplift_help_url": uplift_help_url,
             "url": reverse,
             "user_is_conduit_admin": user_is_conduit_admin,
         }
